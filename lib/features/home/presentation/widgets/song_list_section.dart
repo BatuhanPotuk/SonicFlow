@@ -1,0 +1,51 @@
+import 'package:flutter/material.dart';
+
+import '../../../../shared/widgets/section_header.dart';
+import '../../../../shared/widgets/song_list_tile.dart';
+import '../../../library/domain/song.dart';
+
+/// "Müzik Kütüphanesi" sliver section: section header + lazy [SliverList.builder].
+class SongListSection extends StatelessWidget {
+  const SongListSection({
+    super.key,
+    required this.title,
+    required this.songs,
+    required this.onSongTap,
+    required this.onSeeAll,
+    this.currentSongId,
+  });
+
+  final String title;
+  final List<Song> songs;
+  final String? currentSongId;
+  final ValueChanged<Song> onSongTap;
+  final VoidCallback onSeeAll;
+
+  @override
+  Widget build(BuildContext context) {
+    return SliverMainAxisGroup(
+      slivers: [
+        SliverToBoxAdapter(
+          child: SectionHeader(
+            title: title,
+            subtitle: '${songs.length} şarkı',
+            actionLabel: 'Tümü',
+            onAction: onSeeAll,
+          ),
+        ),
+        SliverList.builder(
+          itemCount: songs.length,
+          itemBuilder: (context, index) {
+            final song = songs[index];
+            return SongListTile(
+              key: ValueKey(song.id),
+              song: song,
+              isCurrent: song.id == currentSongId,
+              onTap: () => onSongTap(song),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}

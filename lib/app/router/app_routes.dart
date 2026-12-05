@@ -1,8 +1,10 @@
-/// Named route constants reserved for SonicFlow feature navigation.
-///
-/// Screens and navigation wiring will be added starting from Day 2.
+/// Named route constants for SonicFlow navigation.
 abstract final class AppRoutes {
   static const String home = '/';
+  static const String nowPlaying = '/now-playing';
+  static const String placeholder = '/coming-soon';
+
+  // Reserved for upcoming feature screens.
   static const String library = '/library';
   static const String player = '/player';
   static const String playlists = '/playlists';

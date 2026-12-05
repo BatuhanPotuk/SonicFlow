@@ -6,3 +6,17 @@ extension ThemeContextExtension on BuildContext {
   ColorScheme get colorScheme => Theme.of(this).colorScheme;
   TextTheme get textTheme => Theme.of(this).textTheme;
 }
+
+/// Honest feedback for controls whose feature is not built yet.
+extension ComingSoonFeedback on BuildContext {
+  void showComingSoon(String feature) {
+    ScaffoldMessenger.of(this)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text('$feature henüz hazır değil. Sonraki günlerde eklenecek.'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+  }
+}

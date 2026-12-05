@@ -88,4 +88,39 @@ abstract final class AppColors {
   static const Color error = Color(0xFFF87171);
   static const Color onError = Color(0xFF101116);
   static const Color info = Color(0xFF38BDF8);
+
+  /// Subtle violet-tinted highlight for the currently loaded song row.
+  static const Color activeTrackRow = Color(0x52261E3F);
+
+  // ---------------------------------------------------------------------------
+  // Artwork Framing & Default Fallback
+  // ---------------------------------------------------------------------------
+
+  /// Subtle hairline border around album covers so dark art never melts into dark surfaces.
+  static const Color artworkBorder = Color(0x18FFFFFF);
+
+  /// Calm neutral surface for default cover art when a track has no artwork.
+  static const Color artworkPlaceholderBg = Color(0xFF1E202B);
+
+  /// Subtle inner disc ring on the default cover art.
+  static const Color artworkPlaceholderRing = Color(0x16FFFFFF);
+
+  /// Understated disc glyph color for the default cover art.
+  static const Color artworkPlaceholderIcon = Color(0xFF6E7282);
+
+  /// Muted fallback accent tones keyed by album index.
+  static const List<Color> artworkPalette = [
+    Color(0xFF4C3A8C), // deep violet
+    Color(0xFF1F6F63), // teal
+    Color(0xFF8A3B5C), // berry
+    Color(0xFF2F4F86), // indigo
+    Color(0xFF8A5A2B), // amber brown
+    Color(0xFF3D6B3A), // moss green
+    Color(0xFF6B3F8F), // plum
+    Color(0xFF2E5E73), // petrol
+  ];
+
+  /// Returns a stable fallback accent color for the given [index].
+  static Color artworkColor(int index) =>
+      artworkPalette[index.abs() % artworkPalette.length];
 }
