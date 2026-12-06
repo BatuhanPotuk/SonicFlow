@@ -290,6 +290,7 @@ class _MiniArtworkStack extends StatelessWidget {
                 left: i * (thumbSize - overlap),
                 child: AlbumArtwork(
                   colorIndex: songs[i].artworkIndex,
+                  filePath: songs[i].coverPath,
                   assetPath: songs[i].coverAsset,
                   size: thumbSize,
                   borderRadius: const BorderRadius.all(Radius.circular(6)),

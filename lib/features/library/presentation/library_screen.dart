@@ -1,19 +1,117 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
-import '../../../shared/widgets/feature_placeholder.dart';
+import '../../../core/theme/theme.dart';
+import '../../../shared/widgets/empty_library_view.dart';
+import '../../../shared/widgets/menu_button.dart';
+import '../../../shared/widgets/section_header.dart';
+import '../../../shared/widgets/song_list_tile.dart';
+import '../domain/song.dart';
 
-/// Library tab. Real track listing arrives with MP3 import (Day 3–4).
+/// Persistent music library tab listing all imported MP3 tracks.
 class LibraryScreen extends StatelessWidget {
-  const LibraryScreen({super.key});
+  const LibraryScreen({
+    super.key,
+    required this.songs,
+    required this.isLoading,
+    required this.isImporting,
+    required this.onImportMp3,
+    required this.onSongTap,
+    required this.onDeleteSong,
+    this.currentSongId,
+  });
+
+  final List<Song> songs;
+  final bool isLoading;
+  final bool isImporting;
+  final String? currentSongId;
+  final VoidCallback onImportMp3;
+  final ValueChanged<Song> onSongTap;
+  final ValueChanged<Song> onDeleteSong;
 
   @override
   Widget build(BuildContext context) {
-    return const TabPlaceholderView(
-      title: 'Kütüphane',
-      icon: Icons.library_music_rounded,
-      message:
-          'Tüm şarkılar, albümler, sanatçılar ve klasörler MP3 içe aktarma '
-          'tamamlandığında (3–4. gün) burada listelenecek.',
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final horizontalInset = math.max(
+      0.0,
+      (screenWidth - AppDimensions.homeMaxContentWidth) / 2,
+    );
+    final contentPadding = EdgeInsets.symmetric(horizontal: horizontalInset);
+
+    return CustomScrollView(
+      slivers: [
+        SliverAppBar(
+          pinned: true,
+          leading: const MenuButton(),
+          title: const Text('Kütüphane'),
+          actions: [
+            TextButton.icon(
+              onPressed: isImporting ? null : onImportMp3,
+              icon: isImporting
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.primaryLight,
+                      ),
+                    )
+                  : const Icon(Icons.add_rounded, size: AppDimensions.iconSm),
+              label: const Text('MP3 Ekle'),
+            ),
+            const SizedBox(width: AppDimensions.spacingXs),
+          ],
+        ),
+        if (isImporting)
+          const SliverToBoxAdapter(child: LinearProgressIndicator()),
+        if (isLoading && songs.isEmpty)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(
+              child: CircularProgressIndicator(color: AppColors.primary),
+            ),
+          )
+        else if (songs.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: EmptyLibraryView(
+              isImporting: isImporting,
+              onImportMp3: onImportMp3,
+            ),
+          )
+        else ...[
+          SliverPadding(
+            padding: contentPadding,
+            sliver: SliverToBoxAdapter(
+              child: SectionHeader(
+                title: 'Tüm Şarkılar',
+                subtitle: '${songs.length} şarkı',
+                topSpacing: AppDimensions.spacingXs,
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: contentPadding,
+            sliver: SliverList.builder(
+              itemCount: songs.length,
+              itemBuilder: (context, index) {
+                final song = songs[index];
+                return SongListTile(
+                  key: ValueKey(song.id),
+                  song: song,
+                  isCurrent: song.id == currentSongId,
+                  onTap: () => onSongTap(song),
+                  onDelete: () => onDeleteSong(song),
+                );
+              },
+            ),
+          ),
+          const SliverToBoxAdapter(
+            child: SizedBox(height: AppDimensions.spacingLg),
+          ),
+        ],
+      ],
     );
   }
 }

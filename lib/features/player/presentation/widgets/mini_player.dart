@@ -62,6 +62,7 @@ class MiniPlayer extends StatelessWidget {
                       tag: heroTagFor(song),
                       child: AlbumArtwork(
                         colorIndex: song.artworkIndex,
+                        filePath: song.coverPath,
                         assetPath: song.coverAsset,
                         size: AppDimensions.miniPlayerArtworkSize,
                       ),

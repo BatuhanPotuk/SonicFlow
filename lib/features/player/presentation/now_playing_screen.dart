@@ -45,6 +45,7 @@ class NowPlayingScreen extends StatelessWidget {
                       tag: MiniPlayer.heroTagFor(song),
                       child: AlbumArtwork(
                         colorIndex: song.artworkIndex,
+                        filePath: song.coverPath,
                         assetPath: song.coverAsset,
                         borderRadius: AppDimensions.borderRadiusLg,
                       ),

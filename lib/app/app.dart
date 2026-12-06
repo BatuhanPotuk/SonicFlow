@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 
 import '../core/constants/app_constants.dart';
 import '../core/theme/theme.dart';
+import '../features/library/domain/library_repository.dart';
 import 'router/app_router.dart';
 import 'router/app_routes.dart';
 
 /// Root widget for the SonicFlow application.
 class SonicFlowApp extends StatelessWidget {
-  const SonicFlowApp({super.key});
+  const SonicFlowApp({super.key, this.libraryRepository});
+
+  /// Optional repository override for tests.
+  final LibraryRepository? libraryRepository;
 
   @override
   Widget build(BuildContext context) {
@@ -18,7 +22,10 @@ class SonicFlowApp extends StatelessWidget {
       darkTheme: AppTheme.darkTheme,
       themeMode: ThemeMode.dark,
       initialRoute: AppRoutes.home,
-      onGenerateRoute: AppRouter.onGenerateRoute,
+      onGenerateRoute: (settings) => AppRouter.onGenerateRoute(
+        settings,
+        libraryRepository: libraryRepository,
+      ),
     );
   }
 }

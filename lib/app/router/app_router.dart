@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../features/library/domain/library_repository.dart';
 import '../../features/library/domain/song.dart';
 import '../../features/player/presentation/now_playing_screen.dart';
 import '../../shared/widgets/feature_placeholder.dart';
@@ -8,7 +9,10 @@ import 'app_routes.dart';
 
 /// Central route factory with typed arguments.
 abstract final class AppRouter {
-  static Route<dynamic> onGenerateRoute(RouteSettings settings) {
+  static Route<dynamic> onGenerateRoute(
+    RouteSettings settings, {
+    LibraryRepository? libraryRepository,
+  }) {
     final arguments = settings.arguments;
 
     switch (settings.name) {
@@ -27,7 +31,7 @@ abstract final class AppRouter {
 
     return MaterialPageRoute<void>(
       settings: settings,
-      builder: (_) => const MainShell(),
+      builder: (_) => MainShell(repository: libraryRepository),
     );
   }
 

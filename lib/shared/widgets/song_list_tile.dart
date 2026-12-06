@@ -10,7 +10,8 @@ enum _SongMenuAction {
   queue('Sıraya ekle', Icons.queue_music_rounded),
   favorite('Favorilere ekle', Icons.favorite_border_rounded),
   playlist('Çalma listesine ekle', Icons.playlist_add_rounded),
-  info('Şarkı bilgisi', Icons.info_outline_rounded);
+  info('Şarkı bilgisi', Icons.info_outline_rounded),
+  remove('Kütüphaneden kaldır', Icons.delete_outline_rounded);
 
   const _SongMenuAction(this.label, this.icon);
 
@@ -26,6 +27,7 @@ class SongListTile extends StatelessWidget {
     required this.song,
     this.isCurrent = false,
     this.onTap,
+    this.onDelete,
   });
 
   final Song song;
@@ -33,6 +35,7 @@ class SongListTile extends StatelessWidget {
   /// Highlights the row subtly when it is the song loaded in the mini player.
   final bool isCurrent;
   final VoidCallback? onTap;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -68,12 +71,15 @@ class SongListTile extends StatelessWidget {
                 children: [
                   AlbumArtwork(
                     colorIndex: song.artworkIndex,
+                    filePath: song.coverPath,
                     assetPath: song.coverAsset,
                     size: AppDimensions.trackRowArtworkSize,
                     borderRadius: AppDimensions.borderRadiusSm,
-                    borderColor: isCurrent
-                        ? AppColors.primary.withValues(alpha: 0.65)
-                        : AppColors.artworkBorder,
+                    borderColor: song.isMissingFile
+                        ? AppColors.error.withValues(alpha: 0.65)
+                        : isCurrent
+                            ? AppColors.primary.withValues(alpha: 0.65)
+                            : AppColors.artworkBorder,
                   ),
                   const SizedBox(width: AppDimensions.spacingSm),
                   Expanded(
@@ -83,7 +89,14 @@ class SongListTile extends StatelessWidget {
                       children: [
                         Row(
                           children: [
-                            if (isCurrent) ...[
+                            if (song.isMissingFile) ...[
+                              const Icon(
+                                Icons.error_outline_rounded,
+                                size: AppDimensions.iconXs,
+                                color: AppColors.error,
+                              ),
+                              const SizedBox(width: 6),
+                            ] else if (isCurrent) ...[
                               const Icon(
                                 Icons.graphic_eq_rounded,
                                 size: AppDimensions.iconXs,
@@ -98,9 +111,11 @@ class SongListTile extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: textTheme.titleMedium?.copyWith(
                                   fontSize: 15,
-                                  color: isCurrent
-                                      ? AppColors.primaryLight
-                                      : AppColors.textPrimary,
+                                  color: song.isMissingFile
+                                      ? AppColors.textMuted
+                                      : isCurrent
+                                          ? AppColors.primaryLight
+                                          : AppColors.textPrimary,
                                 ),
                               ),
                             ),
@@ -108,12 +123,16 @@ class SongListTile extends StatelessWidget {
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          song.artist,
+                          song.isMissingFile
+                              ? 'Dosya bulunamadı · ${song.artist}'
+                              : song.artist,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: textTheme.bodyMedium?.copyWith(
                             fontSize: 13,
-                            color: AppColors.textSecondary,
+                            color: song.isMissingFile
+                                ? AppColors.error
+                                : AppColors.textSecondary,
                           ),
                         ),
                       ],
@@ -135,20 +154,39 @@ class SongListTile extends StatelessWidget {
                       size: AppDimensions.iconSm,
                       color: AppColors.textSecondary,
                     ),
-                    onSelected: (action) =>
-                        context.showComingSoon(action.label),
+                    onSelected: (action) {
+                      if (action == _SongMenuAction.remove &&
+                          onDelete != null) {
+                        onDelete!();
+                        return;
+                      }
+                      context.showComingSoon(action.label);
+                    },
                     itemBuilder: (context) => [
                       for (final action in _SongMenuAction.values)
-                        PopupMenuItem(
-                          value: action,
-                          child: Row(
-                            children: [
-                              Icon(action.icon, size: AppDimensions.iconSm),
-                              const SizedBox(width: AppDimensions.spacingSm),
-                              Text(action.label),
-                            ],
+                        if (action != _SongMenuAction.remove ||
+                            onDelete != null)
+                          PopupMenuItem(
+                            value: action,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  action.icon,
+                                  size: AppDimensions.iconSm,
+                                  color: action == _SongMenuAction.remove
+                                      ? AppColors.error
+                                      : null,
+                                ),
+                                const SizedBox(width: AppDimensions.spacingSm),
+                                Text(
+                                  action.label,
+                                  style: action == _SongMenuAction.remove
+                                      ? const TextStyle(color: AppColors.error)
+                                      : null,
+                                ),
+                              ],
+                            ),
                           ),
-                        ),
                     ],
                   ),
                 ],
