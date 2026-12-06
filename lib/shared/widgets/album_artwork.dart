@@ -1,15 +1,22 @@
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
 
 /// Album cover with crisp dark-mode framing and an understated default cover.
 ///
-/// Renders [assetPath] or [image] when provided; if missing or unreadable,
-/// falls back to a calm neutral disc cover rather than bright generic tiles.
+/// Resolution priority:
+/// 1. Explicit [image] provider
+/// 2. Local extracted cover file at [filePath] (MP3 embedded artwork)
+/// 3. Bundled [assetPath]
+/// 4. Calm neutral disc fallback when no artwork exists or loading fails
 class AlbumArtwork extends StatelessWidget {
   const AlbumArtwork({
     super.key,
     required this.colorIndex,
+    this.filePath,
     this.assetPath,
     this.size,
     this.borderRadius = AppDimensions.borderRadiusSm,
@@ -19,6 +26,7 @@ class AlbumArtwork extends StatelessWidget {
   });
 
   final int colorIndex;
+  final String? filePath;
   final String? assetPath;
 
   /// Fixed square size. When null the artwork fills its parent constraints.
@@ -66,12 +74,26 @@ class AlbumArtwork extends StatelessWidget {
       );
     }
 
-    final path = assetPath;
-    if (path != null) {
-      final dpr = MediaQuery.devicePixelRatioOf(context);
-      final cacheSide = size != null ? (size! * dpr).round() : null;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheSide = size != null ? (size! * dpr).round() : null;
+
+    final localPath = filePath;
+    if (!kIsWeb && localPath != null && localPath.isNotEmpty) {
+      return Image.file(
+        File(localPath),
+        fit: BoxFit.cover,
+        cacheWidth: cacheSide,
+        cacheHeight: cacheSide,
+        filterQuality: FilterQuality.medium,
+        gaplessPlayback: true,
+        errorBuilder: (context, error, stackTrace) => fallback,
+      );
+    }
+
+    final asset = assetPath;
+    if (asset != null && asset.isNotEmpty) {
       return Image.asset(
-        path,
+        asset,
         fit: BoxFit.cover,
         cacheWidth: cacheSide,
         cacheHeight: cacheSide,

@@ -42,6 +42,7 @@ class RecentlyPlayedItem extends StatelessWidget {
               children: [
                 AlbumArtwork(
                   colorIndex: song.artworkIndex,
+                  filePath: song.coverPath,
                   assetPath: song.coverAsset,
                   size: width,
                   borderRadius: coverRadius,

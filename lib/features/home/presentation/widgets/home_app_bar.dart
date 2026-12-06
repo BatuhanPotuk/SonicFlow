@@ -5,11 +5,18 @@ import '../../../../core/theme/theme.dart';
 import '../../../../shared/widgets/menu_button.dart';
 import '../../../../shared/widgets/sonicflow_logo.dart';
 
-/// Floating home app bar: menu · SonicFlow brand · search.
+/// Floating home app bar: menu · SonicFlow brand · MP3 import + search.
 class HomeAppBar extends StatelessWidget {
-  const HomeAppBar({super.key, required this.onSearchTap});
+  const HomeAppBar({
+    super.key,
+    required this.onImportTap,
+    required this.onSearchTap,
+    this.isImporting = false,
+  });
 
+  final VoidCallback onImportTap;
   final VoidCallback onSearchTap;
+  final bool isImporting;
 
   @override
   Widget build(BuildContext context) {
@@ -34,11 +41,24 @@ class HomeAppBar extends StatelessWidget {
       ),
       actions: [
         IconButton(
+          icon: isImporting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: AppColors.primaryLight,
+                  ),
+                )
+              : const Icon(Icons.library_add_outlined),
+          tooltip: 'MP3 dosyası ekle',
+          onPressed: isImporting ? null : onImportTap,
+        ),
+        IconButton(
           icon: const Icon(Icons.search_rounded),
           tooltip: 'Ara',
           onPressed: onSearchTap,
         ),
-        const SizedBox(width: AppDimensions.spacingXxs),
       ],
     );
   }

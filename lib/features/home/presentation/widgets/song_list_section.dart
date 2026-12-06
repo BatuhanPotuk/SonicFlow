@@ -11,7 +11,8 @@ class SongListSection extends StatelessWidget {
     required this.title,
     required this.songs,
     required this.onSongTap,
-    required this.onSeeAll,
+    this.onSeeAll,
+    this.onDeleteSong,
     this.currentSongId,
   });
 
@@ -19,7 +20,8 @@ class SongListSection extends StatelessWidget {
   final List<Song> songs;
   final String? currentSongId;
   final ValueChanged<Song> onSongTap;
-  final VoidCallback onSeeAll;
+  final VoidCallback? onSeeAll;
+  final ValueChanged<Song>? onDeleteSong;
 
   @override
   Widget build(BuildContext context) {
@@ -29,7 +31,7 @@ class SongListSection extends StatelessWidget {
           child: SectionHeader(
             title: title,
             subtitle: '${songs.length} şarkı',
-            actionLabel: 'Tümü',
+            actionLabel: onSeeAll != null ? 'Tümü' : null,
             onAction: onSeeAll,
           ),
         ),
@@ -42,6 +44,7 @@ class SongListSection extends StatelessWidget {
               song: song,
               isCurrent: song.id == currentSongId,
               onTap: () => onSongTap(song),
+              onDelete: onDeleteSong != null ? () => onDeleteSong!(song) : null,
             );
           },
         ),
