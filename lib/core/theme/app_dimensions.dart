@@ -90,11 +90,30 @@ abstract final class AppDimensions {
   /// Library album grid & track row geometry (Musicolet/AIMP-inspired).
   static const int albumGridCrossAxisCount = 3;
   static const double albumGridSpacing = 10.0;
-  static const double albumCardRadius = radiusMd;
-  static const double trackRowArtworkSize = 48.0;
+  static const double albumCardRadius = 10.0;
+  static const double trackRowArtworkSize = 50.0;
+  static const double trackRowMinHeight = 64.0;
 
-  /// Player & mini-player geometry (reserved for upcoming days).
+  /// Home screen geometry.
+  static const double homeMaxContentWidth = 760.0;
+  static const double sectionHeaderMinHeight = 36.0;
+  static const double recentlyPlayedItemWidth = 132.0;
+  static const double quickAccessBadgeSize = 34.0;
+  static const double quickAccessThumbSize = 34.0;
+  static const double logoSizeSm = 28.0;
+  static const double logoSizeMd = 44.0;
+  static const double placeholderIconContainer = 72.0;
+  static const double nowPlayingArtworkMaxWidth = 320.0;
+
+  /// Drawer item geometry.
+  static const double drawerItemHeight = 48.0;
+  static const double drawerIndicatorHeight = 20.0;
+
+  /// Player & mini-player geometry.
   static const double miniPlayerHeight = 64.0;
+  static const double miniPlayerArtworkSize = 44.0;
+  static const double miniPlayerPlayButtonSize = 40.0;
+  static const double miniPlayerProgressHeight = 2.5;
   static const double sliderTrackHeight = 3.5;
   static const double sliderThumbRadius = 6.5;
 

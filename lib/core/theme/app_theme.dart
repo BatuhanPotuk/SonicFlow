@@ -280,6 +280,7 @@ abstract final class AppTheme {
         elevation: 0,
         height: AppDimensions.bottomNavHeight,
         indicatorColor: AppColors.primaryContainer,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         labelTextStyle: WidgetStateProperty.resolveWith((states) {
           final isSelected = states.contains(WidgetState.selected);
           return AppTextStyles.labelSmall.copyWith(
@@ -355,6 +356,27 @@ abstract final class AppTheme {
       ),
 
       // Dividers, Chips, FAB, Sheets, Dialogs & SnackBars.
+      progressIndicatorTheme: const ProgressIndicatorThemeData(
+        color: AppColors.primary,
+        linearTrackColor: AppColors.border,
+        linearMinHeight: AppDimensions.miniPlayerProgressHeight,
+      ),
+
+      popupMenuTheme: PopupMenuThemeData(
+        color: AppColors.surfaceElevated,
+        surfaceTintColor: Colors.transparent,
+        elevation: 4,
+        textStyle: AppTextStyles.bodyLarge,
+        iconColor: AppColors.textSecondary,
+        shape: const RoundedRectangleBorder(
+          borderRadius: AppDimensions.borderRadiusMd,
+          side: BorderSide(
+            color: AppColors.border,
+            width: AppDimensions.borderWidth,
+          ),
+        ),
+      ),
+
       dividerTheme: const DividerThemeData(
         color: AppColors.divider,
         thickness: AppDimensions.dividerThickness,
