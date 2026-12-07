@@ -14,6 +14,8 @@ import 'package:ses/features/player/presentation/now_playing_screen.dart';
 import 'package:ses/features/player/presentation/widgets/mini_player.dart';
 import 'package:ses/shared/widgets/album_artwork.dart';
 
+import 'player_controller_test.dart' show FakeAudioPlaybackEngine;
+
 /// Common Android phone & wider tablet/web sizes (logical pixels).
 const _phoneSizes = <Size>[
   Size(320, 640), // small phone
@@ -73,7 +75,10 @@ class _InMemoryLibraryRepository implements LibraryRepository {
 void main() {
   testWidgets('app uses the dark-first design system theme', (tester) async {
     await tester.pumpWidget(
-      SonicFlowApp(libraryRepository: _InMemoryLibraryRepository()),
+      SonicFlowApp(
+        libraryRepository: _InMemoryLibraryRepository(),
+        playbackEngine: FakeAudioPlaybackEngine(),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -94,7 +99,12 @@ void main() {
       nextImportResult: ImportResult(addedSongs: [importedSong]),
     );
 
-    await tester.pumpWidget(SonicFlowApp(libraryRepository: repo));
+    await tester.pumpWidget(
+      SonicFlowApp(
+        libraryRepository: repo,
+        playbackEngine: FakeAudioPlaybackEngine(),
+      ),
+    );
     await tester.pumpAndSettle();
 
     expect(find.text('Müzik kütüphanen henüz boş'), findsOneWidget);
@@ -118,13 +128,171 @@ void main() {
       missingSongIds: {song.id},
     );
 
-    await tester.pumpWidget(SonicFlowApp(libraryRepository: repo));
+    await tester.pumpWidget(
+      SonicFlowApp(
+        libraryRepository: repo,
+        playbackEngine: FakeAudioPlaybackEngine(),
+      ),
+    );
     await tester.pumpAndSettle();
 
     await tester.tap(find.text(song.title).first);
     await tester.pump();
 
     expect(find.textContaining('Ses dosyası bulunamadı'), findsOneWidget);
+  });
+
+  testWidgets('syncs playback across Library, Mini Player, and Now Playing',
+      (tester) async {
+    _setSize(tester, const Size(360, 800));
+    final engine = FakeAudioPlaybackEngine();
+    final songs = SampleLibrary.songs.take(3).toList();
+    final repo = _InMemoryLibraryRepository(initialSongs: songs);
+
+    await tester.pumpWidget(
+      SonicFlowApp(libraryRepository: repo, playbackEngine: engine),
+    );
+    await tester.pumpAndSettle();
+
+    // Start playback from Mini Player play button.
+    await tester.tap(find.byTooltip('Oynat'));
+    await tester.pumpAndSettle();
+    expect(engine.isPlaying, isTrue);
+    expect(find.byTooltip('Duraklat'), findsOneWidget);
+
+    // Open Now Playing by tapping Mini Player.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(MiniPlayer),
+        matching: find.text(songs.first.title),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlayingScreen), findsOneWidget);
+    expect(find.text('Şimdi Çalınıyor'), findsOneWidget);
+
+    // Skip to next track inside Now Playing.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NowPlayingScreen),
+        matching: find.byTooltip('Sonraki şarkı'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(songs[1].title), findsWidgets);
+
+    // Seek via Slider in Now Playing.
+    final sliderFinder = find.byType(Slider);
+    expect(sliderFinder, findsOneWidget);
+    await tester.drag(sliderFinder, const Offset(80, 0));
+    await tester.pumpAndSettle();
+    expect(engine.currentPosition, greaterThan(Duration.zero));
+
+    // Pause in Now Playing, close, and confirm Mini Player reflects paused track 2.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NowPlayingScreen),
+        matching: find.byTooltip('Duraklat'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(engine.isPlaying, isFalse);
+
+    await tester.tap(find.byTooltip('Kapat'));
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlayingScreen), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(MiniPlayer),
+        matching: find.text(songs[1].title),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byType(MiniPlayer),
+        matching: find.byTooltip('Oynat'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'handles worst-case long names, missing artwork, and long durations at 320x640',
+    (tester) async {
+      _setSize(tester, const Size(320, 640));
+      final engine = FakeAudioPlaybackEngine()
+        ..nextLoadedDuration = const Duration(hours: 1, minutes: 12, seconds: 45);
+
+      const extremeSong = Song(
+        id: 'extreme',
+        title:
+            'Çok Uzun Bir Senfonik Elektronik Parça Başlığı Denemesi (Live Remastered 2026)',
+        artist: 'İstanbul Gece Kolektifi & Kuzey Senfoni Orkestrası Ensemble',
+        album: 'Bilinmeyen Albüm',
+        duration: Duration(hours: 1, minutes: 12, seconds: 45),
+        artworkIndex: 2,
+        filePath: '/storage/extreme.mp3',
+        fileName: 'extreme.mp3',
+      );
+
+      final repo = _InMemoryLibraryRepository(initialSongs: [extremeSong]);
+      await tester.pumpWidget(
+        SonicFlowApp(libraryRepository: repo, playbackEngine: engine),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byType(MiniPlayer), findsOneWidget);
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.text(extremeSong.title),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(NowPlayingScreen), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(NowPlayingScreen),
+          matching: find.text('1:12:45'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(NowPlayingScreen),
+          matching: find.text('0:00'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('supports swipe-up on Mini Player and swipe-down dismiss on Now Playing',
+      (tester) async {
+    _setSize(tester, const Size(360, 800));
+    final song = SampleLibrary.songs.first;
+    await tester.pumpWidget(
+      SonicFlowApp(
+        libraryRepository: _InMemoryLibraryRepository(initialSongs: [song]),
+        playbackEngine: FakeAudioPlaybackEngine(),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Fling Mini Player upward to open Now Playing.
+    await tester.fling(find.byType(MiniPlayer), const Offset(0, -140), 900);
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlayingScreen), findsOneWidget);
+
+    // Drag Now Playing downward past dismiss threshold to close.
+    await tester.fling(find.byType(NowPlayingScreen), const Offset(0, 260), 900);
+    await tester.pumpAndSettle();
+    expect(find.byType(NowPlayingScreen), findsNothing);
   });
 
   for (final size in _phoneSizes) {
@@ -136,7 +304,12 @@ void main() {
         final repo = _InMemoryLibraryRepository(
           initialSongs: SampleLibrary.songs,
         );
-        await tester.pumpWidget(SonicFlowApp(libraryRepository: repo));
+        await tester.pumpWidget(
+          SonicFlowApp(
+            libraryRepository: repo,
+            playbackEngine: FakeAudioPlaybackEngine(),
+          ),
+        );
         await tester.pumpAndSettle();
 
         expect(find.text(AppConstants.appName), findsOneWidget);
@@ -174,6 +347,7 @@ void main() {
         libraryRepository: _InMemoryLibraryRepository(
           initialSongs: SampleLibrary.songs,
         ),
+        playbackEngine: FakeAudioPlaybackEngine(),
       ),
     );
     await tester.pumpAndSettle();
@@ -217,7 +391,10 @@ void main() {
   testWidgets('bottom navigation switches tabs', (tester) async {
     _setSize(tester, const Size(360, 800));
     await tester.pumpWidget(
-      SonicFlowApp(libraryRepository: _InMemoryLibraryRepository()),
+      SonicFlowApp(
+        libraryRepository: _InMemoryLibraryRepository(),
+        playbackEngine: FakeAudioPlaybackEngine(),
+      ),
     );
     await tester.pumpAndSettle();
 
@@ -235,34 +412,6 @@ void main() {
       find.text('Uygulama ayarları ilerleyen günlerde eklenecek.'),
       findsOneWidget,
     );
-  });
-
-  testWidgets('mini player opens Now Playing; controls do not fake playback',
-      (tester) async {
-    _setSize(tester, const Size(360, 800));
-    final song = SampleLibrary.previewSong;
-    await tester.pumpWidget(
-      SonicFlowApp(
-        libraryRepository: _InMemoryLibraryRepository(initialSongs: [song]),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    await tester.tap(find.byTooltip('Oynat'));
-    await tester.pump();
-    expect(find.textContaining('henüz hazır değil'), findsOneWidget);
-    expect(find.byTooltip('Duraklat'), findsNothing);
-
-    await tester.tap(
-      find.descendant(
-        of: find.byType(MiniPlayer),
-        matching: find.text(song.title),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.byType(NowPlayingScreen), findsOneWidget);
-    expect(find.text('Şimdi Çalan'), findsOneWidget);
   });
 
   testWidgets('AlbumArtwork renders understated fallback when cover is missing',
