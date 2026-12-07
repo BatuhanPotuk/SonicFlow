@@ -3,15 +3,21 @@ import 'package:flutter/material.dart';
 import '../core/constants/app_constants.dart';
 import '../core/theme/theme.dart';
 import '../features/library/domain/library_repository.dart';
+import '../features/player/domain/audio_playback_engine.dart';
 import 'router/app_router.dart';
 import 'router/app_routes.dart';
 
 /// Root widget for the SonicFlow application.
 class SonicFlowApp extends StatelessWidget {
-  const SonicFlowApp({super.key, this.libraryRepository});
+  const SonicFlowApp({
+    super.key,
+    this.libraryRepository,
+    this.playbackEngine,
+  });
 
-  /// Optional repository override for tests.
+  /// Optional dependency overrides for tests.
   final LibraryRepository? libraryRepository;
+  final AudioPlaybackEngine? playbackEngine;
 
   @override
   Widget build(BuildContext context) {
@@ -25,6 +31,7 @@ class SonicFlowApp extends StatelessWidget {
       onGenerateRoute: (settings) => AppRouter.onGenerateRoute(
         settings,
         libraryRepository: libraryRepository,
+        playbackEngine: playbackEngine,
       ),
     );
   }

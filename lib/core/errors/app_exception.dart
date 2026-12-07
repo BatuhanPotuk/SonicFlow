@@ -23,3 +23,8 @@ class AudioStorageException extends AppException {
 class LibraryDatabaseException extends AppException {
   const LibraryDatabaseException(super.message, {super.cause});
 }
+
+/// Thrown when loading, playing, or seeking an audio file fails.
+class AudioPlaybackException extends AppException {
+  const AudioPlaybackException(super.message, {super.cause});
+}

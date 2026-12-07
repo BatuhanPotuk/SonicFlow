@@ -1,0 +1,240 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+
+import 'package:ses/core/errors/app_exception.dart';
+import 'package:ses/features/library/domain/song.dart';
+import 'package:ses/features/player/domain/audio_playback_engine.dart';
+import 'package:ses/features/player/presentation/player_controller.dart';
+
+class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
+  final _positionController = StreamController<Duration>.broadcast();
+  final _durationController = StreamController<Duration?>.broadcast();
+  final _playingController = StreamController<bool>.broadcast();
+  final _completedController = StreamController<void>.broadcast();
+
+  String? loadedPath;
+  Duration currentPosition = Duration.zero;
+  Duration nextLoadedDuration = const Duration(minutes: 3, seconds: 30);
+  bool failNextLoad = false;
+  bool isPlaying = false;
+  bool disposed = false;
+
+  @override
+  Stream<Duration> get positionStream => _positionController.stream;
+
+  @override
+  Stream<Duration?> get durationStream => _durationController.stream;
+
+  @override
+  Stream<bool> get playingStream => _playingController.stream;
+
+  @override
+  Stream<void> get completedStream => _completedController.stream;
+
+  @override
+  Future<Duration?> loadFile(String filePath) async {
+    if (failNextLoad) {
+      failNextLoad = false;
+      throw const AudioPlaybackException(
+        'Ses dosyası çalınamadı. Dosya bozuk veya desteklenmiyor olabilir.',
+      );
+    }
+    loadedPath = filePath;
+    currentPosition = Duration.zero;
+    _durationController.add(nextLoadedDuration);
+    _positionController.add(Duration.zero);
+    return nextLoadedDuration;
+  }
+
+  @override
+  Future<void> play() async {
+    isPlaying = true;
+    _playingController.add(true);
+  }
+
+  @override
+  Future<void> pause() async {
+    isPlaying = false;
+    _playingController.add(false);
+  }
+
+  @override
+  Future<void> stop() async {
+    isPlaying = false;
+    currentPosition = Duration.zero;
+    _playingController.add(false);
+    _positionController.add(Duration.zero);
+  }
+
+  @override
+  Future<void> seek(Duration position) async {
+    currentPosition = position;
+    _positionController.add(position);
+  }
+
+  void emitPosition(Duration position) {
+    currentPosition = position;
+    _positionController.add(position);
+  }
+
+  void emitCompleted() {
+    _completedController.add(null);
+  }
+
+  @override
+  Future<void> dispose() async {
+    disposed = true;
+    await _positionController.close();
+    await _durationController.close();
+    await _playingController.close();
+    await _completedController.close();
+  }
+}
+
+Song _song(String id, String title, {Duration duration = const Duration(minutes: 3)}) {
+  return Song(
+    id: id,
+    title: title,
+    artist: 'Test Artist',
+    album: 'Test Album',
+    duration: duration,
+    artworkIndex: 0,
+    filePath: '/storage/$id.mp3',
+    fileName: '$id.mp3',
+  );
+}
+
+void main() {
+  test('supports play, pause, resume, seek, and stop lifecycle', () async {
+    final engine = FakeAudioPlaybackEngine();
+    final songs = [_song('1', 'Track One'), _song('2', 'Track Two')];
+    final controller = PlayerController(
+      engine: engine,
+      fileExistsCheck: (_) async => true,
+    );
+
+    await controller.syncWithLibrary(songs);
+    expect(controller.currentSong?.id, '1');
+    expect(controller.isPlaying, isFalse);
+
+    final started = await controller.playSong(songs.first, queue: songs);
+    expect(started, isTrue);
+    expect(engine.loadedPath, '/storage/1.mp3');
+    expect(controller.isPlaying, isTrue);
+
+    await controller.seek(const Duration(minutes: 1, seconds: 15));
+    expect(controller.position, const Duration(minutes: 1, seconds: 15));
+
+    await controller.togglePlayPause();
+    expect(controller.isPlaying, isFalse);
+
+    await controller.togglePlayPause();
+    expect(controller.isPlaying, isTrue);
+
+    await controller.stop();
+    expect(controller.isPlaying, isFalse);
+    expect(controller.position, Duration.zero);
+
+    controller.dispose();
+    expect(engine.disposed, isTrue);
+  });
+
+  test('skips next/previous and restarts track when position > 3 seconds', () async {
+    final engine = FakeAudioPlaybackEngine();
+    final songs = [
+      _song('1', 'First'),
+      _song('2', 'Second'),
+      _song('3', 'Third'),
+    ];
+    final controller = PlayerController(
+      engine: engine,
+      fileExistsCheck: (_) async => true,
+    );
+
+    await controller.playSong(songs[0], queue: songs);
+    await controller.skipToNext();
+    expect(controller.currentSong?.id, '2');
+    expect(engine.loadedPath, '/storage/2.mp3');
+
+    // Past 3 seconds: skipToPrevious restarts the current song first.
+    engine.emitPosition(const Duration(seconds: 12));
+    await Future<void>.delayed(Duration.zero);
+    await controller.skipToPrevious();
+    expect(controller.currentSong?.id, '2');
+    expect(controller.position, Duration.zero);
+
+    // At 0 seconds: skipToPrevious moves to track 1.
+    await controller.skipToPrevious();
+    expect(controller.currentSong?.id, '1');
+
+    controller.dispose();
+  });
+
+  test('auto-advances to next song on completion and resets on final track',
+      () async {
+    final engine = FakeAudioPlaybackEngine();
+    final songs = [_song('1', 'First'), _song('2', 'Second')];
+    final controller = PlayerController(
+      engine: engine,
+      fileExistsCheck: (_) async => true,
+    );
+
+    await controller.playSong(songs.first, queue: songs);
+    engine.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(controller.currentSong?.id, '2');
+    expect(controller.isPlaying, isTrue);
+
+    // Completing last track pauses and resets to 0:00.
+    engine.emitCompleted();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+
+    expect(controller.currentSong?.id, '2');
+    expect(controller.isPlaying, isFalse);
+    expect(controller.position, Duration.zero);
+
+    controller.dispose();
+  });
+
+  test('handles missing files, corrupt files, and deleting active track safely',
+      () async {
+    final engine = FakeAudioPlaybackEngine();
+    final missingIds = <String>{'missing'};
+    final songs = [
+      _song('missing', 'Ghost Track'),
+      _song('corrupt', 'Broken MP3'),
+      _song('ok', 'Valid Track'),
+    ];
+
+    final controller = PlayerController(
+      engine: engine,
+      fileExistsCheck: (song) async => !missingIds.contains(song.id),
+    );
+
+    // Missing file error.
+    final missingResult = await controller.playSong(songs[0], queue: songs);
+    expect(missingResult, isFalse);
+    expect(controller.errorMessage, contains('bulunamadı'));
+    expect(controller.isPlaying, isFalse);
+
+    // Corrupt file error from engine.
+    engine.failNextLoad = true;
+    final corruptResult = await controller.playSong(songs[1], queue: songs);
+    expect(corruptResult, isFalse);
+    expect(controller.errorMessage, contains('bozuk'));
+    expect(controller.isPlaying, isFalse);
+
+    // Valid file plays, then deleting it from library stops playback cleanly.
+    final okResult = await controller.playSong(songs[2], queue: songs);
+    expect(okResult, isTrue);
+    expect(controller.isPlaying, isTrue);
+
+    await controller.syncWithLibrary(const []);
+    expect(controller.currentSong, isNull);
+    expect(controller.isPlaying, isFalse);
+
+    controller.dispose();
+  });
+}

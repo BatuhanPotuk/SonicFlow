@@ -8,10 +8,11 @@ import '../../features/library/domain/library_repository.dart';
 import '../../features/library/domain/song.dart';
 import '../../features/library/presentation/library_controller.dart';
 import '../../features/library/presentation/library_screen.dart';
+import '../../features/player/domain/audio_playback_engine.dart';
+import '../../features/player/presentation/player_controller.dart';
 import '../../features/player/presentation/widgets/mini_player.dart';
 import '../../features/playlists/presentation/playlists_screen.dart';
 import '../../features/settings/presentation/settings_screen.dart';
-import '../../shared/extensions/context_extensions.dart';
 import '../../shared/widgets/feature_placeholder.dart';
 import '../../shared/widgets/sonicflow_logo.dart';
 import '../router/app_routes.dart';
@@ -21,13 +22,18 @@ import 'widgets/music_drawer.dart';
 
 /// App shell: drawer + tab bodies + pinned mini player + bottom navigation.
 ///
-/// Owns [LibraryController] so Home, Library, and MiniPlayer share one
-/// persistent source of truth backed by SQLite.
+/// Owns one [LibraryController] (SQLite persistence) and one centralized
+/// [PlayerController] (`just_audio`) so every screen stays synchronized.
 class MainShell extends StatefulWidget {
-  const MainShell({super.key, this.repository});
+  const MainShell({
+    super.key,
+    this.repository,
+    this.playbackEngine,
+  });
 
-  /// Optional repository override for tests and custom dependency wiring.
+  /// Optional overrides for clean testability and dependency injection.
   final LibraryRepository? repository;
+  final AudioPlaybackEngine? playbackEngine;
 
   @override
   State<MainShell> createState() => _MainShellState();
@@ -37,11 +43,10 @@ class _MainShellState extends State<MainShell> {
   late final LibraryRepository _repository;
   late final bool _ownsRepository;
   late final LibraryController _libraryController;
+  late final PlayerController _playerController;
 
   AppTab _tab = AppTab.home;
-
-  /// Static visual preview value until real audio playback arrives (Day 5–6).
-  static const double _previewProgress = 0.0;
+  String? _lastShownPlayerError;
 
   @override
   void initState() {
@@ -49,16 +54,42 @@ class _MainShellState extends State<MainShell> {
     _ownsRepository = widget.repository == null;
     _repository = widget.repository ?? LibraryRepositoryImpl();
     _libraryController = LibraryController(repository: _repository);
+    _playerController = PlayerController(
+      engine: widget.playbackEngine,
+      fileExistsCheck: _repository.fileExists,
+    );
+
+    _libraryController.addListener(_onLibraryChanged);
+    _playerController.addListener(_onPlayerChanged);
     _libraryController.loadLibrary();
   }
 
   @override
   void dispose() {
+    _libraryController.removeListener(_onLibraryChanged);
+    _playerController.removeListener(_onPlayerChanged);
+    _playerController.dispose();
     _libraryController.dispose();
     if (_ownsRepository) {
       _repository.close();
     }
     super.dispose();
+  }
+
+  void _onLibraryChanged() {
+    if (!_libraryController.isLoading) {
+      _playerController.syncWithLibrary(_libraryController.songs);
+    }
+  }
+
+  void _onPlayerChanged() {
+    final error = _playerController.errorMessage;
+    if (error != null && error != _lastShownPlayerError && mounted) {
+      _lastShownPlayerError = error;
+      _showSnackBar(error);
+    } else if (error == null) {
+      _lastShownPlayerError = null;
+    }
   }
 
   void _selectTab(AppTab tab) {
@@ -72,7 +103,10 @@ class _MainShellState extends State<MainShell> {
       _showSnackBar(
         'Ses dosyası bulunamadı. Dosya silinmiş veya taşınmış olabilir.',
       );
+      return;
     }
+
+    await _playerController.playSong(song, queue: _libraryController.songs);
   }
 
   Future<void> _onImportMp3() async {
@@ -123,14 +157,13 @@ class _MainShellState extends State<MainShell> {
     );
   }
 
-  void _openNowPlaying(Song song) {
+  void _openNowPlaying() {
+    if (_playerController.currentSong == null) return;
     Navigator.of(context).pushNamed(
       AppRoutes.nowPlaying,
-      arguments: song,
+      arguments: _playerController,
     );
   }
-
-  void _onPlaybackControl() => context.showComingSoon('Müzik oynatma');
 
   void _onDrawerSelected(DrawerDestination destination) {
     final tab = destination.tab;
@@ -155,8 +188,8 @@ class _MainShellState extends State<MainShell> {
     _openPlaceholder(
       collection.label,
       collection.icon,
-      'Bu bölüm 4. gün kütüphane görünümü ve oynatma istatistikleriyle '
-      'detaylandırılacak.',
+      'Bu bölüm ilerleyen günlerde kütüphane filtreleri ve oynatma '
+      'istatistikleriyle detaylandırılacak.',
     );
   }
 
@@ -164,17 +197,19 @@ class _MainShellState extends State<MainShell> {
     _openPlaceholder(
       'Ara',
       Icons.search_rounded,
-      'Şarkı, albüm ve sanatçı araması 4. gün kütüphane geliştirmesinde '
-      'eklenecek.',
+      'Şarkı, albüm ve sanatçı araması ilerleyen günlerde eklenecek.',
     );
   }
 
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: _libraryController,
+      listenable: Listenable.merge([_libraryController, _playerController]),
       builder: (context, _) {
-        final selectedSong = _libraryController.selectedSong;
+        final playerState = _playerController.state;
+        final activeSong = playerState.currentSong;
+        final canSkipPrev =
+            playerState.hasPrevious || playerState.position > Duration.zero;
 
         return PopScope(
           canPop: _tab == AppTab.home,
@@ -197,7 +232,7 @@ class _MainShellState extends State<MainShell> {
                   mostPlayed: _libraryController.mostPlayed,
                   isLoading: _libraryController.isLoading,
                   isImporting: _libraryController.isImporting,
-                  currentSongId: selectedSong?.id,
+                  currentSongId: activeSong?.id,
                   errorMessage: _libraryController.errorMessage,
                   onSongTap: _onSongTap,
                   onImportMp3: _onImportMp3,
@@ -211,7 +246,7 @@ class _MainShellState extends State<MainShell> {
                   songs: _libraryController.songs,
                   isLoading: _libraryController.isLoading,
                   isImporting: _libraryController.isImporting,
-                  currentSongId: selectedSong?.id,
+                  currentSongId: activeSong?.id,
                   onImportMp3: _onImportMp3,
                   onSongTap: _onSongTap,
                   onDeleteSong: _onDeleteSong,
@@ -223,14 +258,20 @@ class _MainShellState extends State<MainShell> {
             bottomNavigationBar: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (selectedSong != null) ...[
+                if (activeSong != null) ...[
                   MiniPlayer(
-                    song: selectedSong,
-                    progress: _previewProgress,
-                    onTap: () => _openNowPlaying(selectedSong),
-                    onPrevious: _onPlaybackControl,
-                    onPlayPause: _onPlaybackControl,
-                    onNext: _onPlaybackControl,
+                    song: activeSong,
+                    position: playerState.position,
+                    duration: playerState.effectiveDuration,
+                    progress: playerState.progress,
+                    isPlaying: playerState.isPlaying,
+                    isLoading: playerState.isLoading,
+                    canSkipPrevious: canSkipPrev,
+                    canSkipNext: playerState.hasNext,
+                    onTap: _openNowPlaying,
+                    onPrevious: _playerController.skipToPrevious,
+                    onPlayPause: _playerController.togglePlayPause,
+                    onNext: _playerController.skipToNext,
                   ),
                   const Divider(),
                 ],
