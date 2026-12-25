@@ -5,24 +5,41 @@ import 'package:just_audio/just_audio.dart';
 
 import '../../../core/errors/app_exception.dart';
 import '../domain/audio_playback_engine.dart';
+import 'background_audio_service.dart';
 
-/// Concrete [AudioPlaybackEngine] powered by a single `just_audio` [AudioPlayer].
+/// Concrete [AudioPlaybackEngine] powered by `just_audio` and backed by
+/// [SonicFlowAudioHandler] on Android/iOS for uninterrupted background playback.
 class JustAudioPlaybackEngine implements AudioPlaybackEngine {
-  JustAudioPlaybackEngine({AudioPlayer? audioPlayer})
-      : _player = audioPlayer ?? AudioPlayer() {
+  JustAudioPlaybackEngine({
+    AudioPlayer? audioPlayer,
+    SonicFlowAudioHandler? audioHandler,
+  })  : _audioHandler =
+            audioHandler ?? (audioPlayer == null ? BackgroundAudioService.instance : null),
+        _ownsPlayer = audioPlayer == null &&
+            audioHandler == null &&
+            BackgroundAudioService.instance == null,
+        _player = audioPlayer ??
+            audioHandler?.player ??
+            BackgroundAudioService.instance?.player ??
+            AudioPlayer() {
     _stateSub = _player.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
+      final isCompleted = state.processingState == ProcessingState.completed;
+      if (isCompleted && !_wasCompleted) {
         if (!_completedController.isClosed) {
           _completedController.add(null);
         }
       }
+      _wasCompleted = isCompleted;
     });
   }
 
+  final SonicFlowAudioHandler? _audioHandler;
+  final bool _ownsPlayer;
   final AudioPlayer _player;
   final StreamController<void> _completedController =
       StreamController<void>.broadcast();
   StreamSubscription<PlayerState>? _stateSub;
+  bool _wasCompleted = false;
 
   @override
   Stream<Duration> get positionStream => _player.positionStream;
@@ -37,7 +54,14 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   Stream<void> get completedStream => _completedController.stream;
 
   @override
-  Future<Duration?> loadFile(String filePath) async {
+  Future<Duration?> loadFile(
+    String filePath, {
+    String? trackId,
+    String? title,
+    String? artist,
+    String? album,
+    Duration? duration,
+  }) async {
     if (kIsWeb) {
       throw const AudioPlaybackException(
         'Yerel MP3 oynatma yalnızca Android/yerel cihazlarda desteklenir.',
@@ -45,6 +69,18 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
     }
 
     try {
+      _wasCompleted = false;
+      final handler = _audioHandler;
+      if (handler != null) {
+        return await handler.loadAudioFile(
+          filePath,
+          trackId: trackId,
+          title: title,
+          artist: artist,
+          album: album,
+          duration: duration,
+        );
+      }
       return await _player.setFilePath(filePath);
     } on PlayerException catch (error) {
       throw AudioPlaybackException(
@@ -67,7 +103,12 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   @override
   Future<void> play() async {
     try {
-      await _player.play();
+      final handler = _audioHandler;
+      if (handler != null) {
+        await handler.play();
+      } else {
+        await _player.play();
+      }
     } catch (error) {
       throw AudioPlaybackException(
         'Müzik başlatılamadı.',
@@ -79,7 +120,12 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   @override
   Future<void> pause() async {
     try {
-      await _player.pause();
+      final handler = _audioHandler;
+      if (handler != null) {
+        await handler.pause();
+      } else {
+        await _player.pause();
+      }
     } catch (error) {
       throw AudioPlaybackException(
         'Müzik duraklatılamadı.',
@@ -91,7 +137,12 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   @override
   Future<void> stop() async {
     try {
-      await _player.stop();
+      final handler = _audioHandler;
+      if (handler != null) {
+        await handler.stop();
+      } else {
+        await _player.stop();
+      }
     } catch (error) {
       throw AudioPlaybackException(
         'Oynatma durdurulamadı.',
@@ -103,7 +154,12 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   @override
   Future<void> seek(Duration position) async {
     try {
-      await _player.seek(position);
+      final handler = _audioHandler;
+      if (handler != null) {
+        await handler.seek(position);
+      } else {
+        await _player.seek(position);
+      }
     } catch (error) {
       throw AudioPlaybackException(
         'Şarkı konumu değiştirilemedi.',
@@ -116,6 +172,8 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   Future<void> dispose() async {
     await _stateSub?.cancel();
     await _completedController.close();
-    await _player.dispose();
+    if (_ownsPlayer) {
+      await _player.dispose();
+    }
   }
 }

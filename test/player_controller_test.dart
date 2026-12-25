@@ -14,6 +14,11 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
   final _completedController = StreamController<void>.broadcast();
 
   String? loadedPath;
+  String? loadedTrackId;
+  String? loadedTitle;
+  String? loadedArtist;
+  String? loadedAlbum;
+  Duration? loadedMetadataDuration;
   Duration currentPosition = Duration.zero;
   Duration nextLoadedDuration = const Duration(minutes: 3, seconds: 30);
   bool failNextLoad = false;
@@ -33,7 +38,14 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
   Stream<void> get completedStream => _completedController.stream;
 
   @override
-  Future<Duration?> loadFile(String filePath) async {
+  Future<Duration?> loadFile(
+    String filePath, {
+    String? trackId,
+    String? title,
+    String? artist,
+    String? album,
+    Duration? duration,
+  }) async {
     if (failNextLoad) {
       failNextLoad = false;
       throw const AudioPlaybackException(
@@ -41,6 +53,11 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
       );
     }
     loadedPath = filePath;
+    loadedTrackId = trackId;
+    loadedTitle = title;
+    loadedArtist = artist;
+    loadedAlbum = album;
+    loadedMetadataDuration = duration;
     currentPosition = Duration.zero;
     _durationController.add(nextLoadedDuration);
     _positionController.add(Duration.zero);
@@ -80,6 +97,11 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
 
   void emitCompleted() {
     _completedController.add(null);
+  }
+
+  void emitExternalPlaying(bool playing) {
+    isPlaying = playing;
+    _playingController.add(playing);
   }
 
   @override
@@ -234,6 +256,41 @@ void main() {
     await controller.syncWithLibrary(const []);
     expect(controller.currentSong, isNull);
     expect(controller.isPlaying, isFalse);
+
+    controller.dispose();
+  });
+
+  test('forwards track metadata for background session and syncs external pauses',
+      () async {
+    final engine = FakeAudioPlaybackEngine();
+    final track = _song(
+      'bg-1',
+      'Gece Yolculuğu',
+      duration: const Duration(minutes: 4, seconds: 12),
+    );
+    final controller = PlayerController(
+      engine: engine,
+      fileExistsCheck: (_) async => true,
+    );
+
+    await controller.playSong(track, queue: [track]);
+    expect(engine.loadedTrackId, 'bg-1');
+    expect(engine.loadedTitle, 'Gece Yolculuğu');
+    expect(engine.loadedArtist, 'Test Artist');
+    expect(engine.loadedAlbum, 'Test Album');
+    expect(engine.loadedMetadataDuration, const Duration(minutes: 4, seconds: 12));
+    expect(controller.isPlaying, isTrue);
+
+    // Simulates headphone unplug or OS audio focus interruption in background.
+    engine.emitExternalPlaying(false);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.isPlaying, isFalse);
+    expect(controller.currentSong?.id, 'bg-1');
+
+    // Simulates transient interruption ending and resuming playback cleanly.
+    engine.emitExternalPlaying(true);
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.isPlaying, isTrue);
 
     controller.dispose();
   });

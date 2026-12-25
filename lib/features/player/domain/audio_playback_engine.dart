@@ -11,7 +11,17 @@ abstract interface class AudioPlaybackEngine {
   Stream<void> get completedStream;
 
   /// Loads a local audio file at [filePath] and returns its decoded duration.
-  Future<Duration?> loadFile(String filePath);
+  ///
+  /// Optional track metadata ([trackId], [title], [artist], [album], [duration])
+  /// is forwarded to the active background media service when available.
+  Future<Duration?> loadFile(
+    String filePath, {
+    String? trackId,
+    String? title,
+    String? artist,
+    String? album,
+    Duration? duration,
+  });
 
   Future<void> play();
   Future<void> pause();

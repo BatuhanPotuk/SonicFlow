@@ -303,7 +303,14 @@ class PlayerController extends ChangeNotifier {
     );
 
     try {
-      final decodedDuration = await _engine.loadFile(song.filePath);
+      final decodedDuration = await _engine.loadFile(
+        song.filePath,
+        trackId: song.id,
+        title: song.title,
+        artist: song.artist,
+        album: song.album,
+        duration: song.duration,
+      );
       if (_disposed || token != _loadSequence) return false;
 
       _loadedInEngine = true;
