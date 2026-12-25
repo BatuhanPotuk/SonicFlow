@@ -3,8 +3,9 @@ import 'package:flutter/services.dart';
 
 import 'app/app.dart';
 import 'core/theme/app_colors.dart';
+import 'features/player/data/background_audio_service.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   SystemChrome.setSystemUIOverlayStyle(
@@ -16,6 +17,8 @@ void main() {
       systemNavigationBarIconBrightness: Brightness.light,
     ),
   );
+
+  await BackgroundAudioService.init();
 
   runApp(const SonicFlowApp());
 }
