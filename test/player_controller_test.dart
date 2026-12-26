@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ses/core/errors/app_exception.dart';
+import 'package:ses/core/theme/app_colors.dart';
 import 'package:ses/features/library/domain/song.dart';
+import 'package:ses/features/player/data/artwork_color_extractor.dart';
 import 'package:ses/features/player/domain/audio_playback_engine.dart';
 import 'package:ses/features/player/presentation/player_controller.dart';
 
@@ -293,5 +296,81 @@ void main() {
     expect(controller.isPlaying, isTrue);
 
     controller.dispose();
+  });
+
+  test('reorders queue via drag-and-drop while keeping active track index intact',
+      () async {
+    final engine = FakeAudioPlaybackEngine();
+    final songs = [
+      _song('1', 'Track One'),
+      _song('2', 'Track Two'),
+      _song('3', 'Track Three'),
+      _song('4', 'Track Four'),
+    ];
+    final controller = PlayerController(
+      engine: engine,
+      fileExistsCheck: (_) async => true,
+    );
+
+    await controller.playSong(songs[1], queue: songs);
+    expect(controller.currentSong?.id, '2');
+    expect(controller.state.currentIndex, 1);
+
+    // Move Track Four (index 3) above Track Two (index 0).
+    controller.reorderQueue(3, 0);
+    expect(
+      controller.state.queue.map((s) => s.id).toList(),
+      ['4', '1', '2', '3'],
+    );
+    expect(controller.currentSong?.id, '2');
+    expect(controller.state.currentIndex, 2);
+    expect(controller.isPlaying, isTrue);
+
+    // Move active Track Two (index 2) to the end (ReorderableListView sends newIndex=4).
+    controller.reorderQueue(2, 4);
+    expect(
+      controller.state.queue.map((s) => s.id).toList(),
+      ['4', '1', '3', '2'],
+    );
+    expect(controller.currentSong?.id, '2');
+    expect(controller.state.currentIndex, 3);
+    expect(controller.isPlaying, isTrue);
+
+    controller.dispose();
+  });
+
+  test('ArtworkColorExtractor keeps >= 4.5:1 WCAG contrast for all cover hues',
+      () {
+    const extremeInputs = <Color>[
+      Colors.white,
+      Colors.black,
+      Color(0xFFFFFF00), // bright neon yellow
+      Color(0xFF00FF66), // bright green
+      Color(0xFFFF2E93), // hot pink
+      Color(0xFF38BDF8), // sky blue
+      Color(0xFF8B5CF6), // SonicFlow violet
+    ];
+
+    for (final raw in extremeInputs) {
+      final tint = ArtworkColorExtractor.toSafeAmbientTint(raw);
+      final primaryContrast = ArtworkColorExtractor.contrastRatio(
+        AppColors.textPrimary,
+        tint,
+      );
+      final secondaryContrast = ArtworkColorExtractor.contrastRatio(
+        AppColors.textSecondary,
+        tint,
+      );
+      expect(
+        primaryContrast,
+        greaterThanOrEqualTo(4.5),
+        reason: 'Primary text contrast failed for $raw -> $tint',
+      );
+      expect(
+        secondaryContrast,
+        greaterThanOrEqualTo(4.5),
+        reason: 'Secondary text contrast failed for $raw -> $tint',
+      );
+    }
   });
 }

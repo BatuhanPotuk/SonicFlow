@@ -16,9 +16,11 @@ class MainBottomNavigation extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return NavigationBar(
       selectedIndex: currentTab.index,
-      animationDuration: const Duration(milliseconds: 250),
+      animationDuration:
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 250),
       onDestinationSelected: (index) => onTabSelected(AppTab.values[index]),
       destinations: [
         for (final tab in AppTab.values)

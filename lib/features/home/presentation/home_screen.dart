@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../../../core/theme/theme.dart';
 import '../../../shared/extensions/context_extensions.dart';
 import '../../../shared/widgets/empty_library_view.dart';
+import '../../../shared/widgets/skeleton_loading.dart';
 import '../../library/domain/song.dart';
 import 'home_collection.dart';
 import 'widgets/home_app_bar.dart';
@@ -32,6 +33,7 @@ class HomeScreen extends StatelessWidget {
     required this.onDeleteSong,
     required this.onRetry,
     this.currentSongId,
+    this.isPlaying = false,
     this.errorMessage,
   });
 
@@ -43,6 +45,7 @@ class HomeScreen extends StatelessWidget {
   final bool isLoading;
   final bool isImporting;
   final String? currentSongId;
+  final bool isPlaying;
   final String? errorMessage;
   final ValueChanged<Song> onSongTap;
   final VoidCallback onImportMp3;
@@ -80,11 +83,11 @@ class HomeScreen extends StatelessWidget {
     EdgeInsets contentPadding,
   ) {
     if (isLoading && songs.isEmpty) {
-      return const [
-        SliverFillRemaining(
-          hasScrollBody: false,
-          child: Center(
-            child: CircularProgressIndicator(color: AppColors.primary),
+      return [
+        SliverPadding(
+          padding: contentPadding,
+          sliver: const SliverToBoxAdapter(
+            child: HomeLoadingSkeleton(),
           ),
         ),
       ];
@@ -155,6 +158,7 @@ class HomeScreen extends StatelessWidget {
           title: 'Müzik Kütüphanesi',
           songs: songs,
           currentSongId: currentSongId,
+          isPlaying: isPlaying,
           onSongTap: onSongTap,
           onSeeAll: onSeeAllLibrary,
           onDeleteSong: onDeleteSong,
