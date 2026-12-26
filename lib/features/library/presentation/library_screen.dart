@@ -6,6 +6,7 @@ import '../../../core/theme/theme.dart';
 import '../../../shared/widgets/empty_library_view.dart';
 import '../../../shared/widgets/menu_button.dart';
 import '../../../shared/widgets/section_header.dart';
+import '../../../shared/widgets/skeleton_loading.dart';
 import '../../../shared/widgets/song_list_tile.dart';
 import '../domain/song.dart';
 
@@ -20,12 +21,14 @@ class LibraryScreen extends StatelessWidget {
     required this.onSongTap,
     required this.onDeleteSong,
     this.currentSongId,
+    this.isPlaying = false,
   });
 
   final List<Song> songs;
   final bool isLoading;
   final bool isImporting;
   final String? currentSongId;
+  final bool isPlaying;
   final VoidCallback onImportMp3;
   final ValueChanged<Song> onSongTap;
   final ValueChanged<Song> onDeleteSong;
@@ -66,10 +69,10 @@ class LibraryScreen extends StatelessWidget {
         if (isImporting)
           const SliverToBoxAdapter(child: LinearProgressIndicator()),
         if (isLoading && songs.isEmpty)
-          const SliverFillRemaining(
-            hasScrollBody: false,
-            child: Center(
-              child: CircularProgressIndicator(color: AppColors.primary),
+          SliverPadding(
+            padding: contentPadding,
+            sliver: const SliverToBoxAdapter(
+              child: LibraryLoadingSkeleton(),
             ),
           )
         else if (songs.isEmpty)
@@ -97,10 +100,12 @@ class LibraryScreen extends StatelessWidget {
               itemCount: songs.length,
               itemBuilder: (context, index) {
                 final song = songs[index];
+                final isCurrent = song.id == currentSongId;
                 return SongListTile(
                   key: ValueKey(song.id),
                   song: song,
-                  isCurrent: song.id == currentSongId,
+                  isCurrent: isCurrent,
+                  isPlaying: isCurrent && isPlaying,
                   onTap: () => onSongTap(song),
                   onDelete: () => onDeleteSong(song),
                 );

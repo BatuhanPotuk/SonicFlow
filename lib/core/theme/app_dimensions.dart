@@ -104,6 +104,7 @@ abstract final class AppDimensions {
   static const double logoSizeMd = 44.0;
   static const double placeholderIconContainer = 72.0;
   static const double nowPlayingArtworkMaxWidth = 320.0;
+  static const double nowPlayingCoverRadius = 20.0;
 
   /// Drawer item geometry.
   static const double drawerItemHeight = 48.0;
@@ -114,7 +115,7 @@ abstract final class AppDimensions {
   static const double miniPlayerArtworkSize = 44.0;
   static const double miniPlayerPlayButtonSize = 40.0;
   static const double miniPlayerProgressHeight = 2.5;
-  static const double sliderTrackHeight = 3.5;
+  static const double sliderTrackHeight = 4.0;
   static const double sliderThumbRadius = 6.5;
 
   /// Button & input geometry.

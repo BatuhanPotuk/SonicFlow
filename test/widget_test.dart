@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -11,8 +13,11 @@ import 'package:ses/features/library/domain/library_repository.dart';
 import 'package:ses/features/library/domain/picked_audio_file.dart';
 import 'package:ses/features/library/domain/song.dart';
 import 'package:ses/features/player/presentation/now_playing_screen.dart';
+import 'package:ses/features/player/presentation/widgets/audio_visualizer.dart';
 import 'package:ses/features/player/presentation/widgets/mini_player.dart';
+import 'package:ses/features/player/presentation/widgets/spinning_vinyl_disc.dart';
 import 'package:ses/shared/widgets/album_artwork.dart';
+import 'package:ses/shared/widgets/skeleton_loading.dart';
 
 import 'player_controller_test.dart' show FakeAudioPlaybackEngine;
 
@@ -156,7 +161,8 @@ void main() {
 
     // Start playback from Mini Player play button.
     await tester.tap(find.byTooltip('Oynat'));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(engine.isPlaying, isTrue);
     expect(find.byTooltip('Duraklat'), findsOneWidget);
 
@@ -167,7 +173,8 @@ void main() {
         matching: find.text(songs.first.title),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
     expect(find.byType(NowPlayingScreen), findsOneWidget);
     expect(find.text('Şimdi Çalınıyor'), findsOneWidget);
 
@@ -178,17 +185,20 @@ void main() {
         matching: find.byTooltip('Sonraki şarkı'),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 350));
     expect(find.text(songs[1].title), findsWidgets);
 
     // Seek via Slider in Now Playing.
     final sliderFinder = find.byType(Slider);
     expect(sliderFinder, findsOneWidget);
     await tester.drag(sliderFinder, const Offset(80, 0));
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
     expect(engine.currentPosition, greaterThan(Duration.zero));
 
-    // Pause in Now Playing, close, and confirm Mini Player reflects paused track 2.
+    // Pause in Now Playing, close, and confirm Mini Player reflects paused track 2
+    // and all continuous tickers stop cleanly (pumpAndSettle completes).
     await tester.tap(
       find.descendant(
         of: find.byType(NowPlayingScreen),
@@ -430,4 +440,143 @@ void main() {
     expect(find.byIcon(Icons.album_outlined), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'supports rapid horizontal swipes without Hero collision, toggles vinyl mode, and opens Queue sheet',
+    (tester) async {
+      _setSize(tester, const Size(360, 800));
+      final engine = FakeAudioPlaybackEngine();
+      final songs = SampleLibrary.songs.take(4).toList();
+      final repo = _InMemoryLibraryRepository(initialSongs: songs);
+
+      await tester.pumpWidget(
+        SonicFlowApp(libraryRepository: repo, playbackEngine: engine),
+      );
+      await tester.pumpAndSettle();
+
+      // Swipe left on Mini Player to skip to track 2.
+      await tester.fling(find.byType(MiniPlayer), const Offset(-140, 0), 900);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(engine.loadedPath, songs[1].filePath);
+
+      // Open Now Playing.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.text(songs[1].title),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(NowPlayingScreen), findsOneWidget);
+
+      // Tap artwork to toggle square cover -> spinning vinyl + tonearm.
+      await tester.tap(find.bySemanticsLabel('Dönen plak görünümüne geç'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 320));
+      expect(find.byType(VinylTonearm), findsOneWidget);
+
+      // Rapidly swipe left then right mid-animation (interrupt-ui + Hero safety).
+      final artworkStage = find.bySemanticsLabel('Albüm kapağı görünümüne geç');
+      await tester.fling(artworkStage, const Offset(-160, 0), 1000);
+      await tester.pump(const Duration(milliseconds: 80));
+      await tester.fling(artworkStage, const Offset(160, 0), 1000);
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(tester.takeException(), isNull);
+
+      // Open Queue drag-and-drop bottom sheet from Now Playing.
+      await tester.tap(find.byTooltip('Sıradakiler'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.text('Sıradakiler'), findsOneWidget);
+      expect(find.byType(ReorderableListView), findsOneWidget);
+      expect(find.byIcon(Icons.drag_handle_rounded), findsWidgets);
+      expect(find.byType(AudioVisualizer), findsWidgets);
+      expect(tester.takeException(), isNull);
+
+      // Pause app lifecycle: continuous vinyl & visualizer tickers must stop.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    },
+  );
+
+  testWidgets('honors Reduce Motion by stopping repeating playback tickers',
+      (tester) async {
+    _setSize(tester, const Size(360, 800));
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+    final engine = FakeAudioPlaybackEngine();
+    final songs = SampleLibrary.songs.take(2).toList();
+    final repo = _InMemoryLibraryRepository(initialSongs: songs);
+
+    await tester.pumpWidget(
+      SonicFlowApp(libraryRepository: repo, playbackEngine: engine),
+    );
+    await tester.pumpAndSettle();
+
+    // Start playing while disableAnimations == true; pumpAndSettle must still
+    // finish cleanly because SpinningVinylDisc & AudioVisualizer do not tick.
+    await tester.tap(find.byTooltip('Oynat'));
+    await tester.pumpAndSettle();
+    expect(engine.isPlaying, isTrue);
+    expect(find.byType(SpinningVinylDisc), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('renders skeleton loading without overflow and settles on data',
+      (tester) async {
+    _setSize(tester, const Size(360, 800));
+    final completer = Completer<List<Song>>();
+    final delayedRepo = _DelayedLibraryRepository(completer.future);
+
+    await tester.pumpWidget(
+      SonicFlowApp(
+        libraryRepository: delayedRepo,
+        playbackEngine: FakeAudioPlaybackEngine(),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+
+    expect(find.byType(HomeLoadingSkeleton), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    completer.complete(SampleLibrary.songs.take(3).toList());
+    await tester.pumpAndSettle();
+
+    expect(find.byType(HomeLoadingSkeleton), findsNothing);
+    expect(find.text('Müzik Kütüphanesi'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}
+
+class _DelayedLibraryRepository implements LibraryRepository {
+  _DelayedLibraryRepository(this._futureSongs);
+
+  final Future<List<Song>> _futureSongs;
+
+  @override
+  Future<List<Song>> getAllSongs() => _futureSongs;
+
+  @override
+  Future<ImportResult> pickAndImportMp3Files() async =>
+      const ImportResult.cancelled();
+
+  @override
+  Future<ImportResult> importFiles(List<PickedAudioFile> files) async =>
+      const ImportResult.cancelled();
+
+  @override
+  Future<bool> fileExists(Song song) async => true;
+
+  @override
+  Future<void> deleteSong(Song song) async {}
+
+  @override
+  Future<void> close() async {}
 }

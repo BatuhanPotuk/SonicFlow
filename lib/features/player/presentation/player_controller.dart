@@ -257,6 +257,37 @@ class PlayerController extends ChangeNotifier {
     _updateState(_state.copyWith(clearError: true));
   }
 
+  /// Reorders the active playback queue via drag-and-drop while keeping the
+  /// currently playing track and its live index synchronized.
+  void reorderQueue(int oldIndex, int newIndex) {
+    final queue = _state.queue;
+    if (queue.length < 2) return;
+    if (oldIndex < 0 || oldIndex >= queue.length) return;
+    if (newIndex < 0 || newIndex > queue.length) return;
+
+    var targetIndex = newIndex;
+    if (targetIndex > oldIndex) {
+      targetIndex -= 1;
+    }
+    if (targetIndex == oldIndex) return;
+
+    final activeId = _state.currentSong?.id;
+    final updated = List<Song>.of(queue);
+    final moved = updated.removeAt(oldIndex);
+    updated.insert(targetIndex, moved);
+
+    final nextCurrentIndex = activeId == null
+        ? _state.currentIndex
+        : updated.indexWhere((song) => song.id == activeId);
+
+    _updateState(
+      _state.copyWith(
+        queue: List.unmodifiable(updated),
+        currentIndex: nextCurrentIndex,
+      ),
+    );
+  }
+
   Future<bool> _loadAndPlayAtIndex(
     List<Song> queue,
     int index, {

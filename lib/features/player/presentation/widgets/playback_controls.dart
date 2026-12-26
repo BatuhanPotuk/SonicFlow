@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/theme/theme.dart';
 import '../../../../shared/widgets/pressable_scale.dart';
@@ -43,7 +44,12 @@ class PlaybackControls extends StatelessWidget {
         PressableScale(
           enabled: canStop,
           child: IconButton(
-            onPressed: canStop ? onStop : null,
+            onPressed: canStop
+                ? () {
+                    HapticFeedback.selectionClick();
+                    onStop();
+                  }
+                : null,
             tooltip: 'Durdur',
             icon: const Icon(Icons.stop_rounded),
             iconSize: AppDimensions.iconMd,
@@ -54,7 +60,12 @@ class PlaybackControls extends StatelessWidget {
         PressableScale(
           enabled: canSkipPrevious,
           child: IconButton(
-            onPressed: canSkipPrevious ? onPrevious : null,
+            onPressed: canSkipPrevious
+                ? () {
+                    HapticFeedback.selectionClick();
+                    onPrevious();
+                  }
+                : null,
             tooltip: 'Önceki şarkı',
             icon: const Icon(Icons.skip_previous_rounded),
             iconSize: 34,
@@ -66,7 +77,12 @@ class PlaybackControls extends StatelessWidget {
           enabled: !isLoading,
           pressedScale: 0.94,
           child: IconButton.filled(
-            onPressed: isLoading ? null : onPlayPause,
+            onPressed: isLoading
+                ? null
+                : () {
+                    HapticFeedback.lightImpact();
+                    onPlayPause();
+                  },
             tooltip: isPlaying ? 'Duraklat' : 'Oynat',
             style: IconButton.styleFrom(
               backgroundColor: AppColors.primary,
@@ -102,7 +118,12 @@ class PlaybackControls extends StatelessWidget {
         PressableScale(
           enabled: canSkipNext,
           child: IconButton(
-            onPressed: canSkipNext ? onNext : null,
+            onPressed: canSkipNext
+                ? () {
+                    HapticFeedback.selectionClick();
+                    onNext();
+                  }
+                : null,
             tooltip: 'Sonraki şarkı',
             icon: const Icon(Icons.skip_next_rounded),
             iconSize: 34,

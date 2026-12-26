@@ -14,11 +14,13 @@ class SongListSection extends StatelessWidget {
     this.onSeeAll,
     this.onDeleteSong,
     this.currentSongId,
+    this.isPlaying = false,
   });
 
   final String title;
   final List<Song> songs;
   final String? currentSongId;
+  final bool isPlaying;
   final ValueChanged<Song> onSongTap;
   final VoidCallback? onSeeAll;
   final ValueChanged<Song>? onDeleteSong;
@@ -39,10 +41,12 @@ class SongListSection extends StatelessWidget {
           itemCount: songs.length,
           itemBuilder: (context, index) {
             final song = songs[index];
+            final isCurrent = song.id == currentSongId;
             return SongListTile(
               key: ValueKey(song.id),
               song: song,
-              isCurrent: song.id == currentSongId,
+              isCurrent: isCurrent,
+              isPlaying: isCurrent && isPlaying,
               onTap: () => onSongTap(song),
               onDelete: onDeleteSong != null ? () => onDeleteSong!(song) : null,
             );

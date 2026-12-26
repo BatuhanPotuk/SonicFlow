@@ -108,6 +108,30 @@ abstract final class AppColors {
   /// Understated disc glyph color for the default cover art.
   static const Color artworkPlaceholderIcon = Color(0xFF6E7282);
 
+  // ---------------------------------------------------------------------------
+  // Vinyl Disc, Visualizer, Seek Halo & Skeleton Tokens (SonicFlow Dark Palette)
+  // ---------------------------------------------------------------------------
+
+  /// Matte black vinyl record body.
+  static const Color vinylSurface = Color(0xFF14151B);
+
+  /// Concentric vinyl record groove highlight.
+  static const Color vinylGroove = Color(0x18FFFFFF);
+
+  /// Subtle radial sheen across the matte vinyl surface.
+  static const Color vinylSheen = Color(0x12FFFFFF);
+
+  /// Understated tonearm shaft and pivot tones.
+  static const Color vinylTonearm = Color(0xFF9295A3);
+  static const Color vinylTonearmHead = Color(0xFF2C3040);
+
+  /// Translucent violet touch halo expanding around the active seek thumb.
+  static const Color seekHalo = Color(0x3D8B5CF6);
+
+  /// Low-contrast dark skeleton shimmer stops matching surface elevation.
+  static const Color skeletonBase = Color(0xFF1C1E27);
+  static const Color skeletonHighlight = Color(0xFF262936);
+
   /// Muted fallback accent tones keyed by album index.
   static const List<Color> artworkPalette = [
     Color(0xFF4C3A8C), // deep violet

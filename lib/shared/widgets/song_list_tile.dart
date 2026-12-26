@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
 import '../../features/library/domain/song.dart';
+import '../../features/player/presentation/widgets/audio_visualizer.dart';
 import '../extensions/context_extensions.dart';
 import '../extensions/duration_extensions.dart';
 import 'album_artwork.dart';
@@ -26,6 +27,7 @@ class SongListTile extends StatelessWidget {
     super.key,
     required this.song,
     this.isCurrent = false,
+    this.isPlaying = false,
     this.onTap,
     this.onDelete,
   });
@@ -34,6 +36,9 @@ class SongListTile extends StatelessWidget {
 
   /// Highlights the row subtly when it is the song loaded in the mini player.
   final bool isCurrent;
+
+  /// Drives the compact 3-bar mini visualizer on the currently playing row.
+  final bool isPlaying;
   final VoidCallback? onTap;
   final VoidCallback? onDelete;
 
@@ -97,11 +102,7 @@ class SongListTile extends StatelessWidget {
                               ),
                               const SizedBox(width: 6),
                             ] else if (isCurrent) ...[
-                              const Icon(
-                                Icons.graphic_eq_rounded,
-                                size: AppDimensions.iconXs,
-                                color: AppColors.primary,
-                              ),
+                              AudioVisualizer.mini(isPlaying: isPlaying),
                               const SizedBox(width: 6),
                             ],
                             Expanded(
