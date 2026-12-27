@@ -1,17 +1,18 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Background audio playback (Android 14+ requires FOREGROUND_SERVICE_MEDIA_PLAYBACK). -->
+    <!-- Background audio playback & Android 13+ media notification controls. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:label="SonicFlow"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
-            android:name="com.ryanheise.audioservice.AudioServiceActivity"
+            android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTop"
             android:taskAffinity=""
@@ -33,7 +34,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Foreground media playback service for background audio survival. -->
+        <!-- Foreground media playback service for background audio & notification controls. -->
         <service
             android:name="com.ryanheise.audioservice.AudioService"
             android:foregroundServiceType="mediaPlayback"
@@ -44,7 +45,7 @@
             </intent-filter>
         </service>
 
-        <!-- Routes hardware/headset media button events into AudioService. -->
+        <!-- Routes hardware/headset and notification media button events into AudioService. -->
         <receiver
             android:name="com.ryanheise.audioservice.MediaButtonReceiver"
             android:exported="true"

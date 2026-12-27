@@ -1,5 +1,4 @@
 import 'package:flutter/animation.dart';
-import 'package:flutter/physics.dart';
 
 /// Shared motion tokens for SonicFlow, aligned with Emil Kowalski's standards:
 /// strong ease-out for UI, iOS-style sheet curve for full-screen transitions,

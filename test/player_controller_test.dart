@@ -15,6 +15,9 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
   final _durationController = StreamController<Duration?>.broadcast();
   final _playingController = StreamController<bool>.broadcast();
   final _completedController = StreamController<void>.broadcast();
+  final _skipNextController = StreamController<void>.broadcast();
+  final _skipPreviousController = StreamController<void>.broadcast();
+  final _externalStopController = StreamController<void>.broadcast();
 
   String? loadedPath;
   String? loadedTrackId;
@@ -26,6 +29,8 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
   Duration nextLoadedDuration = const Duration(minutes: 3, seconds: 30);
   bool failNextLoad = false;
   bool isPlaying = false;
+  bool canSkipPrevious = false;
+  bool canSkipNext = false;
   bool disposed = false;
 
   @override
@@ -39,6 +44,24 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
 
   @override
   Stream<void> get completedStream => _completedController.stream;
+
+  @override
+  Stream<void> get skipToNextStream => _skipNextController.stream;
+
+  @override
+  Stream<void> get skipToPreviousStream => _skipPreviousController.stream;
+
+  @override
+  Stream<void> get externalStopStream => _externalStopController.stream;
+
+  @override
+  void updateTransportCapabilities({
+    required bool canSkipPrevious,
+    required bool canSkipNext,
+  }) {
+    this.canSkipPrevious = canSkipPrevious;
+    this.canSkipNext = canSkipNext;
+  }
 
   @override
   Future<Duration?> loadFile(
@@ -107,6 +130,20 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
     _playingController.add(playing);
   }
 
+  void emitNotificationSkipNext() {
+    _skipNextController.add(null);
+  }
+
+  void emitNotificationSkipPrevious() {
+    _skipPreviousController.add(null);
+  }
+
+  void emitNotificationStop() {
+    isPlaying = false;
+    currentPosition = Duration.zero;
+    _externalStopController.add(null);
+  }
+
   @override
   Future<void> dispose() async {
     disposed = true;
@@ -114,6 +151,9 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
     await _durationController.close();
     await _playingController.close();
     await _completedController.close();
+    await _skipNextController.close();
+    await _skipPreviousController.close();
+    await _externalStopController.close();
   }
 }
 
@@ -372,5 +412,53 @@ void main() {
         reason: 'Secondary text contrast failed for $raw -> $tint',
       );
     }
+  });
+
+  test('syncs notification Next/Previous/Stop actions and transport capabilities',
+      () async {
+    final engine = FakeAudioPlaybackEngine();
+    final songs = [
+      _song('1', 'Track One'),
+      _song('2', 'Track Two'),
+      _song('3', 'Track Three'),
+    ];
+    final controller = PlayerController(
+      engine: engine,
+      fileExistsCheck: (_) async => true,
+    );
+
+    await controller.playSong(songs.first, queue: songs);
+    expect(engine.canSkipPrevious, isFalse);
+    expect(engine.canSkipNext, isTrue);
+
+    // Notification panel: Next -> advances to Track Two, both prev & next enabled.
+    engine.emitNotificationSkipNext();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentSong?.id, '2');
+    expect(engine.canSkipPrevious, isTrue);
+    expect(engine.canSkipNext, isTrue);
+
+    // Notification panel: Next again -> Track Three, next becomes disabled.
+    engine.emitNotificationSkipNext();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentSong?.id, '3');
+    expect(engine.canSkipPrevious, isTrue);
+    expect(engine.canSkipNext, isFalse);
+
+    // Notification panel: Previous -> returns to Track Two.
+    engine.emitNotificationSkipPrevious();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentSong?.id, '2');
+    expect(controller.isPlaying, isTrue);
+
+    // Notification panel: Stop -> resets playback cleanly without looping.
+    engine.emitPosition(const Duration(seconds: 42));
+    await Future<void>.delayed(Duration.zero);
+    engine.emitNotificationStop();
+    await Future<void>.delayed(Duration.zero);
+    expect(controller.isPlaying, isFalse);
+    expect(controller.position, Duration.zero);
+
+    controller.dispose();
   });
 }
