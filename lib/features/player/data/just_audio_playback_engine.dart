@@ -8,7 +8,8 @@ import '../domain/audio_playback_engine.dart';
 import 'background_audio_service.dart';
 
 /// Concrete [AudioPlaybackEngine] powered by `just_audio` and backed by
-/// [SonicFlowAudioHandler] on Android/iOS for uninterrupted background playback.
+/// [SonicFlowAudioHandler] on Android/iOS for background playback and
+/// interactive notification media controls.
 class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   JustAudioPlaybackEngine({
     AudioPlayer? audioPlayer,
@@ -52,6 +53,29 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
 
   @override
   Stream<void> get completedStream => _completedController.stream;
+
+  @override
+  Stream<void> get skipToNextStream =>
+      _audioHandler?.skipToNextStream ?? const Stream<void>.empty();
+
+  @override
+  Stream<void> get skipToPreviousStream =>
+      _audioHandler?.skipToPreviousStream ?? const Stream<void>.empty();
+
+  @override
+  Stream<void> get externalStopStream =>
+      _audioHandler?.externalStopStream ?? const Stream<void>.empty();
+
+  @override
+  void updateTransportCapabilities({
+    required bool canSkipPrevious,
+    required bool canSkipNext,
+  }) {
+    _audioHandler?.updateTransportCapabilities(
+      canSkipPrevious: canSkipPrevious,
+      canSkipNext: canSkipNext,
+    );
+  }
 
   @override
   Future<Duration?> loadFile(
@@ -139,7 +163,7 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
     try {
       final handler = _audioHandler;
       if (handler != null) {
-        await handler.stop();
+        await handler.stopFromApp();
       } else {
         await _player.stop();
       }

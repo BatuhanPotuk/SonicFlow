@@ -23,6 +23,15 @@ class PlayerController extends ChangeNotifier {
     _durationSub = _engine.durationStream.listen(_onDurationChanged);
     _playingSub = _engine.playingStream.listen(_onPlayingChanged);
     _completedSub = _engine.completedStream.listen((_) => _onTrackCompleted());
+    _skipNextSub = _engine.skipToNextStream.listen((_) {
+      unawaited(skipToNext());
+    });
+    _skipPrevSub = _engine.skipToPreviousStream.listen((_) {
+      unawaited(skipToPrevious());
+    });
+    _externalStopSub = _engine.externalStopStream.listen((_) {
+      _onExternalStop();
+    });
   }
 
   static const Duration _restartThreshold = Duration(seconds: 3);
@@ -34,6 +43,9 @@ class PlayerController extends ChangeNotifier {
   StreamSubscription<Duration?>? _durationSub;
   StreamSubscription<bool>? _playingSub;
   StreamSubscription<void>? _completedSub;
+  StreamSubscription<void>? _skipNextSub;
+  StreamSubscription<void>? _skipPrevSub;
+  StreamSubscription<void>? _externalStopSub;
 
   PlaybackState _state = const PlaybackState();
   bool _loadedInEngine = false;
@@ -257,8 +269,8 @@ class PlayerController extends ChangeNotifier {
     _updateState(_state.copyWith(clearError: true));
   }
 
-  /// Reorders the active playback queue via drag-and-drop while keeping the
-  /// currently playing track and its live index synchronized.
+  /// Reorders the active playback queue using the pre-adjustment `onReorder`
+  /// index convention (`newIndex` may equal `queue.length`).
   void reorderQueue(int oldIndex, int newIndex) {
     final queue = _state.queue;
     if (queue.length < 2) return;
@@ -269,6 +281,17 @@ class PlayerController extends ChangeNotifier {
     if (targetIndex > oldIndex) {
       targetIndex -= 1;
     }
+    moveQueueItem(oldIndex, targetIndex);
+  }
+
+  /// Moves a track from [oldIndex] to final destination [targetIndex]
+  /// (matching Flutter's `ReorderableListView.onReorderItem` callback) while
+  /// keeping the currently playing track and its live index synchronized.
+  void moveQueueItem(int oldIndex, int targetIndex) {
+    final queue = _state.queue;
+    if (queue.length < 2) return;
+    if (oldIndex < 0 || oldIndex >= queue.length) return;
+    if (targetIndex < 0 || targetIndex >= queue.length) return;
     if (targetIndex == oldIndex) return;
 
     final activeId = _state.currentSong?.id;
@@ -422,6 +445,19 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
+  void _onExternalStop() {
+    if (_disposed) return;
+    _loadedInEngine = false;
+    _updateState(
+      _state.copyWith(
+        isPlaying: false,
+        isLoading: false,
+        position: Duration.zero,
+        clearError: true,
+      ),
+    );
+  }
+
   Duration _clampDuration(Duration value, Duration maxDuration) {
     if (value < Duration.zero) return Duration.zero;
     if (maxDuration > Duration.zero && value > maxDuration) {
@@ -436,6 +472,10 @@ class PlayerController extends ChangeNotifier {
 
   void _updateState(PlaybackState next) {
     _state = next;
+    _engine.updateTransportCapabilities(
+      canSkipPrevious: next.hasPrevious || next.position > Duration.zero,
+      canSkipNext: next.hasNext,
+    );
     if (!_disposed) notifyListeners();
   }
 
@@ -446,6 +486,9 @@ class PlayerController extends ChangeNotifier {
     _durationSub?.cancel();
     _playingSub?.cancel();
     _completedSub?.cancel();
+    _skipNextSub?.cancel();
+    _skipPrevSub?.cancel();
+    _externalStopSub?.cancel();
     _engine.dispose();
     super.dispose();
   }

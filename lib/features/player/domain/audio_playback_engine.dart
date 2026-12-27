@@ -1,7 +1,7 @@
 /// Platform-neutral contract for the single centralized audio playback engine.
 ///
-/// Production uses `just_audio`; unit and widget tests inject a deterministic
-/// fake engine without touching native audio channels.
+/// Production uses `just_audio` + `audio_service`; unit and widget tests inject
+/// a deterministic fake engine without touching native audio channels.
 abstract interface class AudioPlaybackEngine {
   Stream<Duration> get positionStream;
   Stream<Duration?> get durationStream;
@@ -9,6 +9,21 @@ abstract interface class AudioPlaybackEngine {
 
   /// Emits an event whenever the currently loaded track finishes playing.
   Stream<void> get completedStream;
+
+  /// Emits when Next is triggered externally (notification panel / headset).
+  Stream<void> get skipToNextStream;
+
+  /// Emits when Previous is triggered externally (notification panel / headset).
+  Stream<void> get skipToPreviousStream;
+
+  /// Emits when Stop is triggered externally from the notification panel.
+  Stream<void> get externalStopStream;
+
+  /// Syncs whether Previous/Next controls are active in external media surfaces.
+  void updateTransportCapabilities({
+    required bool canSkipPrevious,
+    required bool canSkipNext,
+  });
 
   /// Loads a local audio file at [filePath] and returns its decoded duration.
   ///

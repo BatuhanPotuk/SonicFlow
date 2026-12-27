@@ -126,7 +126,7 @@ class QueueBottomSheet extends StatelessWidget {
                     ),
                     itemCount: queue.length,
                     onReorderStart: (_) => HapticFeedback.selectionClick(),
-                    onReorder: controller.reorderQueue,
+                    onReorderItem: controller.moveQueueItem,
                     proxyDecorator: _buildDraggedProxy,
                     itemBuilder: (context, index) {
                       final song = queue[index];
