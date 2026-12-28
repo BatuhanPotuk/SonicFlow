@@ -85,6 +85,8 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
     String? artist,
     String? album,
     Duration? duration,
+    String? coverPath,
+    String? coverAsset,
   }) async {
     if (kIsWeb) {
       throw const AudioPlaybackException(
@@ -103,6 +105,8 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
           artist: artist,
           album: album,
           duration: duration,
+          coverPath: coverPath,
+          coverAsset: coverAsset,
         );
       }
       return await _player.setFilePath(filePath);
