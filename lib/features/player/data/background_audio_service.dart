@@ -8,6 +8,8 @@ import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 
 import '../../../core/theme/app_colors.dart';
+import '../../../core/utils/file_name_formatter.dart';
+import 'lock_screen_artwork_resolver.dart';
 
 /// Android/iOS background audio handler backed by a single `just_audio`
 /// [AudioPlayer] and managed by `audio_service`.
@@ -16,7 +18,9 @@ import '../../../core/theme/app_colors.dart';
 /// headphone-unplug handling.
 /// Day 9: interactive notification panel controls (Play / Pause / Next /
 /// Previous / Stop / Seek) synced bidirectionally with [PlayerController].
-/// Day 10: will attach lock-screen album artwork metadata (`artUri`) on top.
+/// Day 10: Android lock screen media card metadata (sanitized title/artist/
+/// album, live duration sync for lock-screen seekbar, local/fallback `artUri`
+/// with stale-token protection, and monochrome status/lock-screen icon).
 class SonicFlowAudioHandler extends BaseAudioHandler {
   SonicFlowAudioHandler({AudioPlayer? audioPlayer})
       : _player = audioPlayer ??
@@ -28,6 +32,7 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
     _playingSub = _player.playingStream.listen((_) {
       _broadcastState(_player.playbackEvent);
     });
+    _durationSub = _player.durationStream.listen(_onDurationUpdated);
   }
 
   static const double _duckVolume = 0.3;
@@ -43,6 +48,7 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
   AudioSession? _audioSession;
   StreamSubscription<PlaybackEvent>? _playbackEventSub;
   StreamSubscription<bool>? _playingSub;
+  StreamSubscription<Duration?>? _durationSub;
   StreamSubscription<void>? _becomingNoisySub;
   StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
 
@@ -50,19 +56,53 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
   bool _canSkipPrevious = false;
   bool _canSkipNext = false;
   bool _suppressNextStopBroadcast = false;
+  int _metadataToken = 0;
 
   AudioPlayer get player => _player;
 
-  /// Emits whenever Next is pressed from the notification or media buttons.
+  /// Emits whenever Next is pressed from the lock screen, notification, or headset.
   Stream<void> get skipToNextStream => _skipNextController.stream;
 
-  /// Emits whenever Previous is pressed from the notification or media buttons.
+  /// Emits whenever Previous is pressed from the lock screen, notification, or headset.
   Stream<void> get skipToPreviousStream => _skipPreviousController.stream;
 
   /// Emits whenever Stop is pressed externally from the notification panel.
   Stream<void> get externalStopStream => _externalStopController.stream;
 
-  /// Updates whether Previous / Next buttons should appear in the notification.
+  /// Builds a sanitized [MediaItem] safe for Android lock screen & notification
+  /// surfaces even when metadata fields are empty, whitespace, or placeholders.
+  @visibleForTesting
+  static MediaItem buildMediaItem({
+    required String id,
+    String? title,
+    String? artist,
+    String? album,
+    Duration? duration,
+    Uri? artUri,
+  }) {
+    final cleanTitle = title?.trim() ?? '';
+    final cleanArtist = artist?.trim() ?? '';
+    final cleanAlbum = album?.trim() ?? '';
+    final effectiveAlbum = cleanAlbum.isEmpty ||
+            cleanAlbum == FileNameFormatter.unknownAlbum
+        ? null
+        : cleanAlbum;
+    final effectiveDuration =
+        (duration != null && duration > Duration.zero) ? duration : null;
+
+    return MediaItem(
+      id: id,
+      title: cleanTitle.isNotEmpty ? cleanTitle : 'SonicFlow',
+      artist: cleanArtist.isNotEmpty
+          ? cleanArtist
+          : FileNameFormatter.unknownArtist,
+      album: effectiveAlbum,
+      duration: effectiveDuration,
+      artUri: artUri,
+    );
+  }
+
+  /// Updates whether Previous / Next buttons should appear on lock screen & notification.
   void updateTransportCapabilities({
     required bool canSkipPrevious,
     required bool canSkipNext,
@@ -95,8 +135,9 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
     );
   }
 
-  /// Loads a local MP3 file and publishes track metadata to the media session
-  /// so the Android notification displays the current song title and artist.
+  /// Loads a local MP3 file and publishes full lock-screen & notification
+  /// [MediaItem] metadata (title, artist, album, true duration, and local or
+  /// SonicFlow default fallback `artUri`).
   Future<Duration?> loadAudioFile(
     String filePath, {
     String? trackId,
@@ -104,19 +145,72 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
     String? artist,
     String? album,
     Duration? duration,
+    String? coverPath,
+    String? coverAsset,
   }) async {
+    final token = ++_metadataToken;
     final decodedDuration = await _player.setFilePath(filePath);
-    mediaItem.add(
-      MediaItem(
-        id: trackId ?? filePath,
-        title: (title != null && title.trim().isNotEmpty) ? title : 'SonicFlow',
-        artist: artist,
-        album: album,
-        duration: decodedDuration ?? duration,
+    if (token != _metadataToken) return decodedDuration;
+
+    final effectiveDuration =
+        (decodedDuration != null && decodedDuration > Duration.zero)
+            ? decodedDuration
+            : duration;
+    final immediateArtUri = LockScreenArtworkResolver.resolveCachedSync(
+      coverPath: coverPath,
+    );
+
+    final initialItem = buildMediaItem(
+      id: trackId ?? filePath,
+      title: title,
+      artist: artist,
+      album: album,
+      duration: effectiveDuration,
+      artUri: immediateArtUri,
+    );
+    mediaItem.add(initialItem);
+    _broadcastState(_player.playbackEvent);
+
+    // Resolve full artwork (including bundled asset or generated SonicFlow
+    // default cover) asynchronously without blocking playback startup, guarded
+    // by [_metadataToken] so rapid lock-screen skips can never race.
+    unawaited(
+      _resolveAndPublishArtwork(
+        token: token,
+        baseItem: initialItem,
+        coverPath: coverPath,
+        coverAsset: coverAsset,
       ),
     );
-    _broadcastState(_player.playbackEvent);
+
     return decodedDuration;
+  }
+
+  Future<void> _resolveAndPublishArtwork({
+    required int token,
+    required MediaItem baseItem,
+    String? coverPath,
+    String? coverAsset,
+  }) async {
+    final resolvedUri = await LockScreenArtworkResolver.resolve(
+      coverPath: coverPath,
+      coverAsset: coverAsset,
+    );
+    if (token != _metadataToken || resolvedUri == null) return;
+
+    final current = mediaItem.value ?? baseItem;
+    if (current.id != baseItem.id) return;
+    if (current.artUri == resolvedUri) return;
+
+    mediaItem.add(current.copyWith(artUri: resolvedUri));
+  }
+
+  void _onDurationUpdated(Duration? duration) {
+    if (duration == null || duration <= Duration.zero) return;
+    final current = mediaItem.value;
+    if (current == null || current.duration == duration) return;
+    // Keeps Android 13+ lock-screen seekbar enabled once true duration decodes.
+    mediaItem.add(current.copyWith(duration: duration));
   }
 
   @override
@@ -279,6 +373,7 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
   Future<void> disposeResources() async {
     await _playbackEventSub?.cancel();
     await _playingSub?.cancel();
+    await _durationSub?.cancel();
     await _becomingNoisySub?.cancel();
     await _interruptionSub?.cancel();
     await _skipNextController.close();
@@ -295,7 +390,7 @@ abstract final class BackgroundAudioService {
   static const String _androidChannelId = 'com.example.ses.channel.audio';
   static const String _androidChannelName = 'SonicFlow Müzik Kontrolleri';
   static const String _androidChannelDescription =
-      'Bildirim paneli müzik oynatma ve kontrol servisi';
+      'Bildirim paneli ve kilit ekranı müzik kontrolleri';
   static const MethodChannel _notificationChannel = MethodChannel(
     'com.example.ses/notifications',
   );
@@ -306,7 +401,7 @@ abstract final class BackgroundAudioService {
   static SonicFlowAudioHandler? get instance => _instance;
 
   /// Requests Android 13+ `POST_NOTIFICATIONS` permission at most once per
-  /// session so playback notifications appear cleanly on modern Android phones.
+  /// session so playback notifications & lock screen cards appear cleanly.
   static Future<void> ensureNotificationPermission() async {
     if (_permissionPrompted || kIsWeb || !Platform.isAndroid) return;
     _permissionPrompted = true;
@@ -336,8 +431,13 @@ abstract final class BackgroundAudioService {
           androidNotificationChannelId: _androidChannelId,
           androidNotificationChannelName: _androidChannelName,
           androidNotificationChannelDescription: _androidChannelDescription,
+          androidNotificationIcon: 'drawable/ic_stat_sonicflow',
           notificationColor: AppColors.primary,
           androidNotificationClickStartsActivity: true,
+          // Memory-safe downscale for full-card Android 13+ lock screen artwork.
+          artDownscaleWidth: 512,
+          artDownscaleHeight: 512,
+          preloadArtwork: true,
           // Keep foreground service alive across track transitions and pauses
           // to avoid Android 12–17 background foreground-start restrictions.
           androidNotificationOngoing: false,
@@ -345,6 +445,8 @@ abstract final class BackgroundAudioService {
         ),
       );
       await handler.configureAudioSession();
+      // Pre-warm default fallback cover in cache without blocking app startup.
+      unawaited(LockScreenArtworkResolver.resolve());
       _instance = handler;
       return handler;
     } catch (error) {

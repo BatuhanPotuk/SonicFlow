@@ -50,6 +50,7 @@ class PlayerController extends ChangeNotifier {
   PlaybackState _state = const PlaybackState();
   bool _loadedInEngine = false;
   int _loadSequence = 0;
+  int? _pendingIndex;
   bool _disposed = false;
 
   PlaybackState get state => _state;
@@ -66,6 +67,7 @@ class PlayerController extends ChangeNotifier {
   /// Keeps the active queue aligned with the persisted library whenever songs
   /// are loaded, imported, or deleted.
   Future<void> syncWithLibrary(List<Song> songs) async {
+    _pendingIndex = null;
     if (songs.isEmpty) {
       if (_loadedInEngine || _state.isPlaying) {
         await stop();
@@ -189,6 +191,7 @@ class PlayerController extends ChangeNotifier {
         await _engine.stop();
         await _engine.seek(Duration.zero);
       }
+      _pendingIndex = null;
       _loadedInEngine = false;
       _updateState(
         _state.copyWith(
@@ -206,11 +209,15 @@ class PlayerController extends ChangeNotifier {
   }
 
   /// Advances to the next song in the queue, if available.
+  ///
+  /// Uses [_pendingIndex] so rapid consecutive Next presses from the lock
+  /// screen or notification advance predictably without losing taps.
   Future<void> skipToNext() async {
-    if (!_state.hasNext) return;
+    final baseIndex = _pendingIndex ?? _state.currentIndex;
+    if (baseIndex < 0 || baseIndex >= _state.queue.length - 1) return;
     await _loadAndPlayAtIndex(
       _state.queue,
-      _state.currentIndex + 1,
+      baseIndex + 1,
       autoPlay: true,
     );
   }
@@ -219,12 +226,15 @@ class PlayerController extends ChangeNotifier {
   Future<void> skipToPrevious() async {
     if (!_state.hasSong) return;
 
-    if (_loadedInEngine && _state.position > _restartThreshold) {
+    if (_pendingIndex == null &&
+        _loadedInEngine &&
+        _state.position > _restartThreshold) {
       await seek(Duration.zero);
       return;
     }
 
-    if (!_state.hasPrevious) {
+    final baseIndex = _pendingIndex ?? _state.currentIndex;
+    if (baseIndex <= 0) {
       if (_loadedInEngine) {
         await seek(Duration.zero);
       }
@@ -233,7 +243,7 @@ class PlayerController extends ChangeNotifier {
 
     await _loadAndPlayAtIndex(
       _state.queue,
-      _state.currentIndex - 1,
+      baseIndex - 1,
       autoPlay: true,
     );
   }
@@ -320,11 +330,13 @@ class PlayerController extends ChangeNotifier {
 
     final song = queue[index];
     final token = ++_loadSequence;
+    _pendingIndex = index;
 
     final exists = await fileExistsCheck(song);
     if (_disposed || token != _loadSequence) return false;
 
     if (!exists) {
+      _pendingIndex = null;
       _loadedInEngine = false;
       try {
         await _engine.stop();
@@ -344,6 +356,7 @@ class PlayerController extends ChangeNotifier {
       return false;
     }
 
+    _pendingIndex = null;
     _updateState(
       _state.copyWith(
         queue: queue,
@@ -364,6 +377,8 @@ class PlayerController extends ChangeNotifier {
         artist: song.artist,
         album: song.album,
         duration: song.duration,
+        coverPath: song.coverPath,
+        coverAsset: song.coverAsset,
       );
       if (_disposed || token != _loadSequence) return false;
 
@@ -447,6 +462,7 @@ class PlayerController extends ChangeNotifier {
 
   void _onExternalStop() {
     if (_disposed) return;
+    _pendingIndex = null;
     _loadedInEngine = false;
     _updateState(
       _state.copyWith(

@@ -1,12 +1,16 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:ses/core/errors/app_exception.dart';
 import 'package:ses/core/theme/app_colors.dart';
+import 'package:ses/core/utils/file_name_formatter.dart';
 import 'package:ses/features/library/domain/song.dart';
 import 'package:ses/features/player/data/artwork_color_extractor.dart';
+import 'package:ses/features/player/data/background_audio_service.dart';
+import 'package:ses/features/player/data/lock_screen_artwork_resolver.dart';
 import 'package:ses/features/player/domain/audio_playback_engine.dart';
 import 'package:ses/features/player/presentation/player_controller.dart';
 
@@ -25,6 +29,8 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
   String? loadedArtist;
   String? loadedAlbum;
   Duration? loadedMetadataDuration;
+  String? loadedCoverPath;
+  String? loadedCoverAsset;
   Duration currentPosition = Duration.zero;
   Duration nextLoadedDuration = const Duration(minutes: 3, seconds: 30);
   bool failNextLoad = false;
@@ -71,6 +77,8 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
     String? artist,
     String? album,
     Duration? duration,
+    String? coverPath,
+    String? coverAsset,
   }) async {
     if (failNextLoad) {
       failNextLoad = false;
@@ -84,6 +92,8 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
     loadedArtist = artist;
     loadedAlbum = album;
     loadedMetadataDuration = duration;
+    loadedCoverPath = coverPath;
+    loadedCoverAsset = coverAsset;
     currentPosition = Duration.zero;
     _durationController.add(nextLoadedDuration);
     _positionController.add(Duration.zero);
@@ -460,5 +470,144 @@ void main() {
     expect(controller.position, Duration.zero);
 
     controller.dispose();
+  });
+
+  test('forwards cover artwork paths and handles rapid/boundary lock screen controls',
+      () async {
+    final engine = FakeAudioPlaybackEngine();
+    final songs = [
+      const Song(
+        id: 'ls-1',
+        title: 'Gece Işıkları',
+        artist: 'Kuzey',
+        album: 'Bilinmeyen Albüm',
+        duration: Duration(minutes: 3, seconds: 10),
+        artworkIndex: 0,
+        filePath: '/storage/ls-1.mp3',
+        fileName: 'ls-1.mp3',
+        coverPath: '/storage/covers/ls-1.jpg',
+      ),
+      const Song(
+        id: 'ls-2',
+        title: 'Yarım Kalan',
+        artist: 'Mavi',
+        album: 'Kıyı',
+        duration: Duration(minutes: 4, seconds: 5),
+        artworkIndex: 1,
+        filePath: '/storage/ls-2.mp3',
+        fileName: 'ls-2.mp3',
+        coverAsset: 'assets/covers/gece_yolculugu.jpg',
+      ),
+      const Song(
+        id: 'ls-3',
+        title: 'Son Durak',
+        artist: 'Ada',
+        album: 'Kıyı',
+        duration: Duration(minutes: 2, seconds: 50),
+        artworkIndex: 2,
+        filePath: '/storage/ls-3.mp3',
+        fileName: 'ls-3.mp3',
+      ),
+    ];
+
+    final controller = PlayerController(
+      engine: engine,
+      fileExistsCheck: (_) async => true,
+    );
+
+    // Empty queue safety: lock-screen actions must never crash.
+    engine.emitNotificationSkipNext();
+    engine.emitNotificationSkipPrevious();
+    engine.emitNotificationStop();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentSong, isNull);
+    expect(controller.isPlaying, isFalse);
+
+    // Play first track and verify coverPath forwarding.
+    await controller.playSong(songs[0], queue: songs);
+    expect(engine.loadedCoverPath, '/storage/covers/ls-1.jpg');
+    expect(engine.loadedCoverAsset, isNull);
+
+    // Boundary check: Previous on first track stays at index 0 cleanly.
+    engine.emitNotificationSkipPrevious();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentSong?.id, 'ls-1');
+
+    // Rapid consecutive lock-screen skips: Next -> Next -> Prev -> Next.
+    engine.emitNotificationSkipNext();
+    engine.emitNotificationSkipNext();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentSong?.id, 'ls-3');
+    expect(engine.loadedCoverPath, isNull);
+    expect(engine.loadedCoverAsset, isNull);
+
+    // Boundary check: Next on last track stays at index 2 cleanly.
+    engine.emitNotificationSkipNext();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentSong?.id, 'ls-3');
+    expect(controller.isPlaying, isTrue);
+
+    // Previous moves cleanly to track 2 and forwards coverAsset.
+    engine.emitNotificationSkipPrevious();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(controller.currentSong?.id, 'ls-2');
+    expect(engine.loadedCoverAsset, 'assets/covers/gece_yolculugu.jpg');
+
+    controller.dispose();
+  });
+
+  test('SonicFlowAudioHandler.buildMediaItem sanitizes empty/missing metadata and preserves artUri',
+      () {
+    final fallbackUri = Uri.file('/tmp/default_cover_v1.png');
+
+    final emptyItem = SonicFlowAudioHandler.buildMediaItem(
+      id: 'empty-1',
+      title: '   ',
+      artist: '',
+      album: FileNameFormatter.unknownAlbum,
+      duration: Duration.zero,
+      artUri: fallbackUri,
+    );
+    expect(emptyItem.title, 'SonicFlow');
+    expect(emptyItem.artist, FileNameFormatter.unknownArtist);
+    expect(emptyItem.album, isNull);
+    expect(emptyItem.duration, isNull);
+    expect(emptyItem.artUri, fallbackUri);
+
+    final fullUri = Uri.file('/storage/covers/real.jpg');
+    final richItem = SonicFlowAudioHandler.buildMediaItem(
+      id: 'rich-1',
+      title: '  Çok Uzun Bir Senfonik Başlık (Remastered 2026)  ',
+      artist: '  Kuzey Orkestrası  ',
+      album: '  Gece Kayıtları  ',
+      duration: const Duration(minutes: 5, seconds: 12),
+      artUri: fullUri,
+    );
+    expect(richItem.title, 'Çok Uzun Bir Senfonik Başlık (Remastered 2026)');
+    expect(richItem.artist, 'Kuzey Orkestrası');
+    expect(richItem.album, 'Gece Kayıtları');
+    expect(richItem.duration, const Duration(minutes: 5, seconds: 12));
+    expect(richItem.artUri, fullUri);
+  });
+
+  test('LockScreenArtworkResolver resolves existing cover files and ignores missing paths safely',
+      () async {
+    final tempDir = await Directory.systemTemp.createTemp('sonicflow_art_test_');
+    addTearDown(() => tempDir.delete(recursive: true));
+
+    final validCover = File('${tempDir.path}/cover.jpg');
+    await validCover.writeAsBytes([0xFF, 0xD8, 0xFF, 0xD9]);
+
+    final resolved = LockScreenArtworkResolver.resolveCachedSync(
+      coverPath: validCover.path,
+    );
+    expect(resolved, isNotNull);
+    expect(resolved!.scheme, 'file');
+    expect(File(resolved.toFilePath()).existsSync(), isTrue);
+
+    final missingResolved = LockScreenArtworkResolver.resolveCachedSync(
+      coverPath: '${tempDir.path}/does_not_exist.jpg',
+    );
+    expect(missingResolved, isNull);
   });
 }
