@@ -12,6 +12,7 @@ class SongListSection extends StatelessWidget {
     required this.songs,
     required this.onSongTap,
     this.onSeeAll,
+    this.onAddToPlaylist,
     this.onDeleteSong,
     this.currentSongId,
     this.isPlaying = false,
@@ -23,6 +24,7 @@ class SongListSection extends StatelessWidget {
   final bool isPlaying;
   final ValueChanged<Song> onSongTap;
   final VoidCallback? onSeeAll;
+  final ValueChanged<Song>? onAddToPlaylist;
   final ValueChanged<Song>? onDeleteSong;
 
   @override
@@ -48,6 +50,9 @@ class SongListSection extends StatelessWidget {
               isCurrent: isCurrent,
               isPlaying: isCurrent && isPlaying,
               onTap: () => onSongTap(song),
+              onAddToPlaylist: onAddToPlaylist != null
+                  ? () => onAddToPlaylist!(song)
+                  : null,
               onDelete: onDeleteSong != null ? () => onDeleteSong!(song) : null,
             );
           },

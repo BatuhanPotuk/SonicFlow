@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import '../navigation_destinations.dart';
 
 /// Musicolet-inspired four-tab bottom navigation with an animated
-/// violet indicator on the selected tab.
+/// electric-blue indicator on the selected tab.
 class MainBottomNavigation extends StatelessWidget {
   const MainBottomNavigation({
     super.key,

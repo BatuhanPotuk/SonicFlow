@@ -78,7 +78,8 @@ class _InMemoryLibraryRepository implements LibraryRepository {
 }
 
 void main() {
-  testWidgets('app uses the dark-first design system theme', (tester) async {
+  testWidgets('app uses the Black + Dark Gray + Electric Blue theme (zero purple)',
+      (tester) async {
     await tester.pumpWidget(
       SonicFlowApp(
         libraryRepository: _InMemoryLibraryRepository(),
@@ -90,10 +91,16 @@ void main() {
     final app = tester.widget<MaterialApp>(find.byType(MaterialApp));
     final theme = app.theme!;
     expect(theme.brightness, Brightness.dark);
-    expect(theme.scaffoldBackgroundColor, AppColors.background);
-    expect(theme.colorScheme.surface, AppColors.surface);
-    expect(theme.colorScheme.primary, AppColors.primary);
-    expect(theme.colorScheme.secondary, AppColors.secondary);
+    expect(theme.scaffoldBackgroundColor, const Color(0xFF090909));
+    expect(theme.colorScheme.surface, const Color(0xFF181818));
+    expect(theme.colorScheme.primary, const Color(0xFF3B82F6));
+    expect(theme.colorScheme.onSurface, const Color(0xFFF4F4F5));
+    expect(theme.colorScheme.onSurfaceVariant, const Color(0xFFA1A1AA));
+    expect(theme.colorScheme.outline, const Color(0xFF262626));
+    // Verify zero purple (#8B5CF6) remains in theme or fallback palette.
+    expect(theme.colorScheme.primary, isNot(const Color(0xFF8B5CF6)));
+    expect(AppColors.artworkPalette, isNot(contains(const Color(0xFF4C3A8C))));
+    expect(AppColors.artworkPalette, isNot(contains(const Color(0xFF8B5CF6))));
   });
 
   testWidgets('shows empty library state and updates immediately after MP3 import',
@@ -495,9 +502,14 @@ void main() {
       expect(find.byType(AudioVisualizer), findsWidgets);
       expect(tester.takeException(), isNull);
 
-      // Pause app lifecycle: continuous vinyl & visualizer tickers must stop.
+      // Pause app lifecycle using valid Flutter/Android state transitions:
+      // continuous vinyl & visualizer tickers must stop cleanly.
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       await tester.pumpAndSettle();
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
     },
@@ -553,6 +565,92 @@ void main() {
     expect(find.text('Müzik Kütüphanesi'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'creates, populates, plays, removes track, and deletes playlist cleanly on 375px screen',
+    (tester) async {
+      _setSize(tester, const Size(375, 812));
+      final engine = FakeAudioPlaybackEngine();
+      final songs = SampleLibrary.songs.take(3).toList();
+      final repo = _InMemoryLibraryRepository(initialSongs: songs);
+
+      await tester.pumpWidget(
+        SonicFlowApp(libraryRepository: repo, playbackEngine: engine),
+      );
+      await tester.pumpAndSettle();
+
+      // Switch to Playlists tab.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text('Çalma Listeleri'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Playlistler'), findsOneWidget);
+      expect(find.text('Henüz playlist oluşturmadın'), findsOneWidget);
+
+      // Tap top-right Electric Blue + button.
+      await tester.tap(find.byTooltip('Yeni playlist oluştur'));
+      await tester.pumpAndSettle();
+
+      // Submitting empty name shows inline validation error.
+      await tester.tap(find.text('Oluştur'));
+      await tester.pumpAndSettle();
+      expect(find.text('Lütfen bir playlist adı girin.'), findsOneWidget);
+
+      // Enter a long playlist name and confirm (tests 375px 2-column ellipsis/no overflow).
+      const longName = 'Gece Sürüşü ve Uzun Odaklanma Listesi Denemesi';
+      await tester.enterText(find.byType(TextField).last, longName);
+      await tester.tap(find.text('Oluştur'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(longName), findsOneWidget);
+      expect(find.text('0 şarkı'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      // Open Playlist Detail screen.
+      await tester.tap(find.text(longName));
+      await tester.pumpAndSettle();
+      expect(find.text('Bu playlist henüz boş'), findsOneWidget);
+
+      // Add 2 songs from library via multi-select sheet.
+      await tester.tap(find.text('Şarkı Ekle').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(songs[0].title));
+      await tester.tap(find.text(songs[1].title));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2 Şarkı Ekle'));
+      await tester.pumpAndSettle();
+
+      expect(find.text(songs[0].title), findsWidgets);
+      expect(find.text(songs[1].title), findsWidgets);
+
+      // Play all from playlist detail -> plays through centralized PlayerController.
+      await tester.tap(find.text('Tümünü Oynat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(engine.isPlaying, isTrue);
+      expect(engine.loadedPath, songs[0].filePath);
+
+      // Remove first song from playlist (active track removed safely).
+      await tester.tap(find.byTooltip('Playlistten çıkar').first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(engine.loadedPath, songs[1].filePath);
+
+      // Delete active playlist with confirmation dialog.
+      await tester.tap(find.byTooltip('Playlisti sil'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Sil'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Henüz playlist oluşturmadın'), findsOneWidget);
+      expect(engine.isPlaying, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _DelayedLibraryRepository implements LibraryRepository {

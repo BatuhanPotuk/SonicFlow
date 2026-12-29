@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/theme.dart';
 
-/// SonicFlow brand mark: an equalizer glyph on a violet-tinted tile.
+/// SonicFlow brand mark: an equalizer glyph on an electric-blue tinted tile.
 class SonicFlowLogo extends StatelessWidget {
   const SonicFlowLogo({super.key, this.size = AppDimensions.logoSizeMd});
 

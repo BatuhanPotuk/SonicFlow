@@ -32,6 +32,7 @@ class HomeScreen extends StatelessWidget {
     required this.onOpenCollection,
     required this.onDeleteSong,
     required this.onRetry,
+    this.onAddToPlaylist,
     this.currentSongId,
     this.isPlaying = false,
     this.errorMessage,
@@ -52,6 +53,7 @@ class HomeScreen extends StatelessWidget {
   final VoidCallback onSearchTap;
   final VoidCallback onSeeAllLibrary;
   final ValueChanged<HomeCollection> onOpenCollection;
+  final ValueChanged<Song>? onAddToPlaylist;
   final ValueChanged<Song> onDeleteSong;
   final VoidCallback onRetry;
 
@@ -161,6 +163,7 @@ class HomeScreen extends StatelessWidget {
           isPlaying: isPlaying,
           onSongTap: onSongTap,
           onSeeAll: onSeeAllLibrary,
+          onAddToPlaylist: onAddToPlaylist,
           onDeleteSong: onDeleteSong,
         ),
       ),

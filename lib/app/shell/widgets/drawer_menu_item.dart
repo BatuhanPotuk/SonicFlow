@@ -4,7 +4,7 @@ import '../../../core/theme/theme.dart';
 import '../../../shared/extensions/context_extensions.dart';
 
 /// One drawer row: AIMP-style left accent bar + icon + label.
-/// The selected row is tinted violet; changes animate softly.
+/// The selected row is tinted electric blue; changes animate softly.
 class DrawerMenuItem extends StatelessWidget {
   const DrawerMenuItem({
     super.key,

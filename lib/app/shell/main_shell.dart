@@ -11,7 +11,14 @@ import '../../features/library/presentation/library_screen.dart';
 import '../../features/player/domain/audio_playback_engine.dart';
 import '../../features/player/presentation/player_controller.dart';
 import '../../features/player/presentation/widgets/mini_player.dart';
+import '../../features/playlists/data/playlist_repository_impl.dart';
+import '../../features/playlists/domain/playlist.dart';
+import '../../features/playlists/domain/playlist_repository.dart';
+import '../../features/playlists/presentation/playlist_detail_screen.dart';
+import '../../features/playlists/presentation/playlists_controller.dart';
 import '../../features/playlists/presentation/playlists_screen.dart';
+import '../../features/playlists/presentation/widgets/create_playlist_dialog.dart';
+import '../../features/playlists/presentation/widgets/playlist_picker_sheet.dart';
 import '../../features/settings/presentation/settings_screen.dart';
 import '../../shared/widgets/feature_placeholder.dart';
 import '../../shared/widgets/sonicflow_logo.dart';
@@ -22,17 +29,20 @@ import 'widgets/music_drawer.dart';
 
 /// App shell: drawer + tab bodies + pinned mini player + bottom navigation.
 ///
-/// Owns one [LibraryController] (SQLite persistence) and one centralized
-/// [PlayerController] (`just_audio`) so every screen stays synchronized.
+/// Owns one [LibraryController] (SQLite persistence), one [PlaylistsController]
+/// sharing the same SQLite database, and one centralized [PlayerController]
+/// (`just_audio` + `audio_service`) so every screen stays synchronized.
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
     this.repository,
+    this.playlistRepository,
     this.playbackEngine,
   });
 
   /// Optional overrides for clean testability and dependency injection.
   final LibraryRepository? repository;
+  final PlaylistRepository? playlistRepository;
   final AudioPlaybackEngine? playbackEngine;
 
   @override
@@ -42,7 +52,9 @@ class MainShell extends StatefulWidget {
 class _MainShellState extends State<MainShell> {
   late final LibraryRepository _repository;
   late final bool _ownsRepository;
+  late final PlaylistRepository _playlistRepository;
   late final LibraryController _libraryController;
+  late final PlaylistsController _playlistsController;
   late final PlayerController _playerController;
 
   AppTab _tab = AppTab.home;
@@ -53,7 +65,15 @@ class _MainShellState extends State<MainShell> {
     super.initState();
     _ownsRepository = widget.repository == null;
     _repository = widget.repository ?? LibraryRepositoryImpl();
+    _playlistRepository = widget.playlistRepository ??
+        (_repository is LibraryRepositoryImpl
+            ? PlaylistRepositoryImpl(database: _repository.database)
+            : _InMemoryFallbackPlaylistRepository(
+                librarySongsProvider: () => _libraryController.songs,
+              ));
+
     _libraryController = LibraryController(repository: _repository);
+    _playlistsController = PlaylistsController(repository: _playlistRepository);
     _playerController = PlayerController(
       engine: widget.playbackEngine,
       fileExistsCheck: _repository.fileExists,
@@ -62,6 +82,7 @@ class _MainShellState extends State<MainShell> {
     _libraryController.addListener(_onLibraryChanged);
     _playerController.addListener(_onPlayerChanged);
     _libraryController.loadLibrary();
+    _playlistsController.loadPlaylists();
   }
 
   @override
@@ -69,6 +90,7 @@ class _MainShellState extends State<MainShell> {
     _libraryController.removeListener(_onLibraryChanged);
     _playerController.removeListener(_onPlayerChanged);
     _playerController.dispose();
+    _playlistsController.dispose();
     _libraryController.dispose();
     if (_ownsRepository) {
       _repository.close();
@@ -120,8 +142,12 @@ class _MainShellState extends State<MainShell> {
       return;
     }
 
+    if (!result.cancelled && result.addedCount > 0) {
+      await _playlistsController.loadPlaylists(silent: true);
+    }
+
     final feedback = result.toFeedbackMessage();
-    if (feedback != null) {
+    if (feedback != null && mounted) {
       _showSnackBar(feedback);
     }
   }
@@ -136,7 +162,177 @@ class _MainShellState extends State<MainShell> {
       _libraryController.clearError();
       return;
     }
+
+    await _playlistsController.loadPlaylists(silent: true);
+    if (!mounted) return;
     _showSnackBar('"${song.title}" kütüphaneden kaldırıldı.');
+  }
+
+  // ---------------------------------------------------------------------------
+  // Playlist Actions
+  // ---------------------------------------------------------------------------
+
+  Future<Playlist?> _onCreatePlaylist() async {
+    final name = await CreatePlaylistDialog.show(context);
+    if (name == null || !mounted) return null;
+
+    final created = await _playlistsController.createPlaylist(name);
+    if (!mounted) return null;
+
+    final error = _playlistsController.errorMessage;
+    if (error != null) {
+      _showSnackBar(error);
+      _playlistsController.clearError();
+      return null;
+    }
+
+    if (created != null) {
+      _showSnackBar('"${created.name}" oluşturuldu.');
+    }
+    return created;
+  }
+
+  Future<void> _onAddSongToPlaylist(Song song) async {
+    final choice = await PlaylistPickerSheet.show(
+      context,
+      song: song,
+      playlists: _playlistsController.playlists,
+    );
+    if (choice == null || !mounted) return;
+
+    Playlist? target;
+    switch (choice) {
+      case ExistingPlaylistChoice(:final playlist):
+        target = playlist;
+      case CreateNewPlaylistChoice():
+        target = await _onCreatePlaylist();
+    }
+    if (target == null || !mounted) return;
+
+    final result = await _playlistsController.addSongs(target.id, [song]);
+    if (!mounted) return;
+
+    final error = _playlistsController.errorMessage;
+    if (error != null) {
+      _showSnackBar(error);
+      _playlistsController.clearError();
+      return;
+    }
+
+    // Keep active playlist queue synchronized if the user added to it while playing.
+    final refreshed = _playlistsController.playlistById(target.id);
+    if (refreshed != null &&
+        _playerController.activePlaylistId == target.id) {
+      await _playerController.onPlaylistTracksUpdated(
+        target.id,
+        refreshed.songs,
+        fallbackLibrary: _libraryController.songs,
+      );
+    }
+
+    if (result != null && mounted) {
+      _showSnackBar(result.toFeedbackMessage(target.name));
+    }
+  }
+
+  Future<void> _onPlayPlaylist(
+    Playlist playlist, {
+    Song? startSong,
+  }) async {
+    final latest = _playlistsController.playlistById(playlist.id) ?? playlist;
+    if (latest.isEmpty) {
+      _showSnackBar('"${latest.name}" boş. Oynatmak için şarkı ekleyin.');
+      return;
+    }
+
+    // Toggle pause/resume if tapping Play on the currently active playlist card.
+    if (startSong == null &&
+        _playerController.activePlaylistId == latest.id &&
+        _playerController.currentSong != null) {
+      await _playerController.togglePlayPause();
+      return;
+    }
+
+    final target = startSong ??
+        latest.songs.where((s) => !s.isMissingFile).firstOrNull ??
+        latest.songs.first;
+
+    final exists = await _repository.fileExists(target);
+    if (!mounted) return;
+    if (!exists) {
+      _showSnackBar(
+        'Ses dosyası bulunamadı. Dosya silinmiş veya taşınmış olabilir.',
+      );
+      return;
+    }
+
+    await _playerController.playSong(
+      target,
+      queue: latest.songs,
+      playlistId: latest.id,
+    );
+  }
+
+  Future<bool> _onDeletePlaylist(Playlist playlist) async {
+    final deleted = await _playlistsController.deletePlaylist(playlist.id);
+    if (!mounted) return false;
+
+    final error = _playlistsController.errorMessage;
+    if (error != null) {
+      _showSnackBar(error);
+      _playlistsController.clearError();
+      return false;
+    }
+
+    if (deleted) {
+      await _playerController.onPlaylistDeleted(
+        playlist.id,
+        fallbackLibrary: _libraryController.songs,
+      );
+      if (mounted) {
+        _showSnackBar('"${playlist.name}" silindi.');
+      }
+    }
+    return deleted;
+  }
+
+  Future<void> _onRemoveSongFromPlaylist(Playlist playlist, Song song) async {
+    final removed = await _playlistsController.removeSong(playlist.id, song.id);
+    if (!mounted) return;
+
+    final error = _playlistsController.errorMessage;
+    if (error != null) {
+      _showSnackBar(error);
+      _playlistsController.clearError();
+      return;
+    }
+
+    if (removed) {
+      final refreshed = _playlistsController.playlistById(playlist.id);
+      await _playerController.onPlaylistTracksUpdated(
+        playlist.id,
+        refreshed?.songs ?? const [],
+        fallbackLibrary: _libraryController.songs,
+      );
+      if (mounted) {
+        _showSnackBar('"${song.title}" listeden çıkarıldı.');
+      }
+    }
+  }
+
+  void _openPlaylistDetail(Playlist playlist) {
+    Navigator.of(context).pushNamed(
+      AppRoutes.playlistDetail,
+      arguments: PlaylistDetailArgs(
+        playlistId: playlist.id,
+        playlistsController: _playlistsController,
+        libraryController: _libraryController,
+        playerController: _playerController,
+        onPlayPlaylist: _onPlayPlaylist,
+        onDeletePlaylist: _onDeletePlaylist,
+        onRemoveSongFromPlaylist: _onRemoveSongFromPlaylist,
+      ),
+    );
   }
 
   void _showSnackBar(String message) {
@@ -204,7 +400,11 @@ class _MainShellState extends State<MainShell> {
   @override
   Widget build(BuildContext context) {
     return ListenableBuilder(
-      listenable: Listenable.merge([_libraryController, _playerController]),
+      listenable: Listenable.merge([
+        _libraryController,
+        _playlistsController,
+        _playerController,
+      ]),
       builder: (context, _) {
         final playerState = _playerController.state;
         final activeSong = playerState.currentSong;
@@ -240,6 +440,7 @@ class _MainShellState extends State<MainShell> {
                   onSearchTap: _onSearch,
                   onSeeAllLibrary: () => _selectTab(AppTab.library),
                   onOpenCollection: _onOpenCollection,
+                  onAddToPlaylist: _onAddSongToPlaylist,
                   onDeleteSong: _onDeleteSong,
                   onRetry: _libraryController.loadLibrary,
                 ),
@@ -251,9 +452,20 @@ class _MainShellState extends State<MainShell> {
                   isPlaying: playerState.isPlaying,
                   onImportMp3: _onImportMp3,
                   onSongTap: _onSongTap,
+                  onAddToPlaylist: _onAddSongToPlaylist,
                   onDeleteSong: _onDeleteSong,
                 ),
-                const PlaylistsScreen(),
+                PlaylistsScreen(
+                  playlists: _playlistsController.filteredPlaylists,
+                  searchQuery: _playlistsController.searchQuery,
+                  isLoading: _playlistsController.isLoading,
+                  activePlaylistId: playerState.activePlaylistId,
+                  isPlaying: playerState.isPlaying,
+                  onSearchChanged: _playlistsController.setSearchQuery,
+                  onCreatePlaylist: _onCreatePlaylist,
+                  onOpenPlaylist: _openPlaylistDetail,
+                  onPlayPlaylist: _onPlayPlaylist,
+                ),
                 const SettingsScreen(),
               ],
             ),
@@ -286,6 +498,92 @@ class _MainShellState extends State<MainShell> {
           ),
         );
       },
+    );
+  }
+}
+
+/// Lightweight in-memory fallback used only when a test injects a custom fake
+/// [LibraryRepository] without also supplying a [PlaylistRepository].
+class _InMemoryFallbackPlaylistRepository implements PlaylistRepository {
+  _InMemoryFallbackPlaylistRepository({
+    required this.librarySongsProvider,
+  });
+
+  final List<Song> Function() librarySongsProvider;
+  final List<Playlist> _items = <Playlist>[];
+  int _seq = 0;
+
+  @override
+  Future<List<Playlist>> getAllPlaylists() async => List.unmodifiable(_items);
+
+  @override
+  Future<Playlist> createPlaylist(String name) async {
+    final now = DateTime.now();
+    final created = Playlist(
+      id: 'mem_pl_${++_seq}',
+      name: name.trim(),
+      createdAt: now,
+      updatedAt: now,
+    );
+    _items.insert(0, created);
+    return created;
+  }
+
+  @override
+  Future<void> deletePlaylist(String playlistId) async {
+    _items.removeWhere((p) => p.id == playlistId);
+  }
+
+  @override
+  Future<PlaylistAddResult> addSongsToPlaylist({
+    required String playlistId,
+    required List<String> songIds,
+  }) async {
+    final index = _items.indexWhere((p) => p.id == playlistId);
+    if (index == -1) {
+      return const PlaylistAddResult(addedCount: 0, duplicateCount: 0);
+    }
+
+    final playlist = _items[index];
+    final byId = {for (final s in librarySongsProvider()) s.id: s};
+    final existingIds = playlist.songs.map((s) => s.id).toSet();
+    final updatedSongs = List<Song>.of(playlist.songs);
+    var added = 0;
+    var dupes = 0;
+
+    for (final id in songIds) {
+      if (existingIds.contains(id)) {
+        dupes++;
+        continue;
+      }
+      final song = byId[id];
+      if (song != null) {
+        existingIds.add(id);
+        updatedSongs.add(song);
+        added++;
+      }
+    }
+
+    _items[index] = playlist.copyWith(
+      songs: List.unmodifiable(updatedSongs),
+      updatedAt: DateTime.now(),
+    );
+    return PlaylistAddResult(addedCount: added, duplicateCount: dupes);
+  }
+
+  @override
+  Future<void> removeSongFromPlaylist({
+    required String playlistId,
+    required String songId,
+  }) async {
+    final index = _items.indexWhere((p) => p.id == playlistId);
+    if (index == -1) return;
+    final playlist = _items[index];
+    _items[index] = playlist.copyWith(
+      songs: List.unmodifiable(
+        playlist.songs.where((s) => s.id != songId),
+      ),
+      updatedAt: DateTime.now(),
     );
   }
 }
