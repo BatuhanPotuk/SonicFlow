@@ -4,6 +4,7 @@ import '../core/constants/app_constants.dart';
 import '../core/theme/theme.dart';
 import '../features/library/domain/library_repository.dart';
 import '../features/player/domain/audio_playback_engine.dart';
+import '../features/playlists/domain/playlist_repository.dart';
 import 'router/app_router.dart';
 import 'router/app_routes.dart';
 
@@ -12,11 +13,13 @@ class SonicFlowApp extends StatelessWidget {
   const SonicFlowApp({
     super.key,
     this.libraryRepository,
+    this.playlistRepository,
     this.playbackEngine,
   });
 
   /// Optional dependency overrides for tests.
   final LibraryRepository? libraryRepository;
+  final PlaylistRepository? playlistRepository;
   final AudioPlaybackEngine? playbackEngine;
 
   @override
@@ -31,6 +34,7 @@ class SonicFlowApp extends StatelessWidget {
       onGenerateRoute: (settings) => AppRouter.onGenerateRoute(
         settings,
         libraryRepository: libraryRepository,
+        playlistRepository: playlistRepository,
         playbackEngine: playbackEngine,
       ),
     );

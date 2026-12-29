@@ -5,6 +5,8 @@ import '../../features/library/domain/library_repository.dart';
 import '../../features/player/domain/audio_playback_engine.dart';
 import '../../features/player/presentation/now_playing_screen.dart';
 import '../../features/player/presentation/player_controller.dart';
+import '../../features/playlists/domain/playlist_repository.dart';
+import '../../features/playlists/presentation/playlist_detail_screen.dart';
 import '../../shared/widgets/feature_placeholder.dart';
 import '../shell/main_shell.dart';
 import 'app_routes.dart';
@@ -14,6 +16,7 @@ abstract final class AppRouter {
   static Route<dynamic> onGenerateRoute(
     RouteSettings settings, {
     LibraryRepository? libraryRepository,
+    PlaylistRepository? playlistRepository,
     AudioPlaybackEngine? playbackEngine,
   }) {
     final arguments = settings.arguments;
@@ -24,6 +27,13 @@ abstract final class AppRouter {
           return _slideUpRoute(
             NowPlayingScreen(controller: arguments),
             settings,
+          );
+        }
+      case AppRoutes.playlistDetail:
+        if (arguments is PlaylistDetailArgs) {
+          return MaterialPageRoute<void>(
+            settings: settings,
+            builder: (_) => PlaylistDetailScreen(args: arguments),
           );
         }
       case AppRoutes.placeholder:
@@ -39,6 +49,7 @@ abstract final class AppRouter {
       settings: settings,
       builder: (_) => MainShell(
         repository: libraryRepository,
+        playlistRepository: playlistRepository,
         playbackEngine: playbackEngine,
       ),
     );

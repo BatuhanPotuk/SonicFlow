@@ -398,7 +398,7 @@ void main() {
       Color(0xFF00FF66), // bright green
       Color(0xFFFF2E93), // hot pink
       Color(0xFF38BDF8), // sky blue
-      Color(0xFF8B5CF6), // SonicFlow violet
+      Color(0xFF3B82F6), // SonicFlow electric blue
     ];
 
     for (final raw in extremeInputs) {
@@ -610,4 +610,51 @@ void main() {
     );
     expect(missingResolved, isNull);
   });
+
+  test(
+    'plays playlist queue and stays interrupt-safe when active track is removed or active playlist is deleted',
+    () async {
+      final engine = FakeAudioPlaybackEngine();
+      final library = [
+        _song('1', 'Track One'),
+        _song('2', 'Track Two'),
+        _song('3', 'Track Three'),
+      ];
+      final playlistQueue = [library[0], library[1]];
+      final controller = PlayerController(
+        engine: engine,
+        fileExistsCheck: (_) async => true,
+      );
+
+      // Start playback from playlist.
+      await controller.playSong(
+        playlistQueue.first,
+        queue: playlistQueue,
+        playlistId: 'pl-1',
+      );
+      expect(controller.activePlaylistId, 'pl-1');
+      expect(controller.currentSong?.id, '1');
+      expect(controller.isPlaying, isTrue);
+      expect(engine.canSkipNext, isTrue);
+
+      // Remove currently playing Track One from active playlist -> advances cleanly to Track Two.
+      await controller.onPlaylistTracksUpdated(
+        'pl-1',
+        [library[1]],
+        fallbackLibrary: library,
+      );
+      expect(controller.activePlaylistId, 'pl-1');
+      expect(controller.currentSong?.id, '2');
+      expect(controller.isPlaying, isTrue);
+      expect(engine.canSkipNext, isFalse);
+
+      // Delete active playlist -> stops cleanly and falls back to library without crash.
+      await controller.onPlaylistDeleted('pl-1', fallbackLibrary: library);
+      expect(controller.activePlaylistId, isNull);
+      expect(controller.isPlaying, isFalse);
+      expect(controller.currentSong?.id, '1');
+
+      controller.dispose();
+    },
+  );
 }

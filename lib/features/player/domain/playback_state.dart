@@ -5,6 +5,7 @@ class PlaybackState {
   const PlaybackState({
     this.queue = const [],
     this.currentIndex = -1,
+    this.activePlaylistId,
     this.isPlaying = false,
     this.isLoading = false,
     this.position = Duration.zero,
@@ -14,6 +15,9 @@ class PlaybackState {
 
   final List<Song> queue;
   final int currentIndex;
+
+  /// Non-null when the active queue originated from a user playlist.
+  final String? activePlaylistId;
   final bool isPlaying;
   final bool isLoading;
   final Duration position;
@@ -45,6 +49,8 @@ class PlaybackState {
   PlaybackState copyWith({
     List<Song>? queue,
     int? currentIndex,
+    String? activePlaylistId,
+    bool clearActivePlaylist = false,
     bool? isPlaying,
     bool? isLoading,
     Duration? position,
@@ -55,6 +61,9 @@ class PlaybackState {
     return PlaybackState(
       queue: queue ?? this.queue,
       currentIndex: currentIndex ?? this.currentIndex,
+      activePlaylistId: clearActivePlaylist
+          ? null
+          : (activePlaylistId ?? this.activePlaylistId),
       isPlaying: isPlaying ?? this.isPlaying,
       isLoading: isLoading ?? this.isLoading,
       position: position ?? this.position,

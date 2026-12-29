@@ -29,6 +29,7 @@ class SongListTile extends StatelessWidget {
     this.isCurrent = false,
     this.isPlaying = false,
     this.onTap,
+    this.onAddToPlaylist,
     this.onDelete,
   });
 
@@ -40,6 +41,7 @@ class SongListTile extends StatelessWidget {
   /// Drives the compact 3-bar mini visualizer on the currently playing row.
   final bool isPlaying;
   final VoidCallback? onTap;
+  final VoidCallback? onAddToPlaylist;
   final VoidCallback? onDelete;
 
   @override
@@ -156,6 +158,11 @@ class SongListTile extends StatelessWidget {
                       color: AppColors.textSecondary,
                     ),
                     onSelected: (action) {
+                      if (action == _SongMenuAction.playlist &&
+                          onAddToPlaylist != null) {
+                        onAddToPlaylist!();
+                        return;
+                      }
                       if (action == _SongMenuAction.remove &&
                           onDelete != null) {
                         onDelete!();

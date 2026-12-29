@@ -20,7 +20,7 @@ import '../../../core/theme/app_colors.dart';
 abstract final class LockScreenArtworkResolver {
   static const int _defaultCoverSide = 512;
   static const String _cacheDirName = 'sonicflow_lockscreen_art';
-  static const String _defaultCoverFileName = 'default_cover_v1.png';
+  static const String _defaultCoverFileName = 'default_cover_v2.png';
 
   static Uri? _cachedDefaultUri;
   static final Map<String, Uri> _assetCache = <String, Uri>{};

@@ -55,6 +55,7 @@ class PlayerController extends ChangeNotifier {
 
   PlaybackState get state => _state;
   Song? get currentSong => _state.currentSong;
+  String? get activePlaylistId => _state.activePlaylistId;
   bool get isPlaying => _state.isPlaying;
   bool get isLoading => _state.isLoading;
   Duration get position => _state.position;
@@ -73,6 +74,23 @@ class PlayerController extends ChangeNotifier {
         await stop();
       }
       _updateState(const PlaybackState());
+      return;
+    }
+
+    // Preserve an active playlist queue when library updates, only dropping
+    // tracks that were permanently deleted from the main library.
+    if (_state.activePlaylistId != null) {
+      final validIds = songs.map((s) => s.id).toSet();
+      final surviving = _state.queue
+          .where((s) => validIds.contains(s.id))
+          .toList(growable: false);
+      if (surviving.length != _state.queue.length) {
+        await onPlaylistTracksUpdated(
+          _state.activePlaylistId!,
+          surviving,
+          fallbackLibrary: songs,
+        );
+      }
       return;
     }
 
@@ -117,8 +135,76 @@ class PlayerController extends ChangeNotifier {
     );
   }
 
-  /// Loads and starts playing [song], optionally updating the active [queue].
-  Future<bool> playSong(Song song, {List<Song>? queue}) async {
+  /// Synchronizes playback cleanly when a playlist is deleted.
+  Future<void> onPlaylistDeleted(
+    String playlistId, {
+    List<Song> fallbackLibrary = const [],
+  }) async {
+    if (_state.activePlaylistId != playlistId) return;
+
+    await stop();
+    if (fallbackLibrary.isEmpty) {
+      _updateState(const PlaybackState());
+      return;
+    }
+
+    _updateState(
+      PlaybackState(
+        queue: List.unmodifiable(fallbackLibrary),
+        currentIndex: 0,
+        duration: fallbackLibrary.first.duration,
+      ),
+    );
+  }
+
+  /// Synchronizes playback cleanly when tracks are added to or removed from
+  /// the currently active playlist (interrupt-safe across all surfaces).
+  Future<void> onPlaylistTracksUpdated(
+    String playlistId,
+    List<Song> updatedSongs, {
+    List<Song> fallbackLibrary = const [],
+  }) async {
+    if (_state.activePlaylistId != playlistId) return;
+
+    if (updatedSongs.isEmpty) {
+      await onPlaylistDeleted(playlistId, fallbackLibrary: fallbackLibrary);
+      return;
+    }
+
+    final current = _state.currentSong;
+    if (current != null) {
+      final keptIndex = updatedSongs.indexWhere((s) => s.id == current.id);
+      if (keptIndex != -1) {
+        _updateState(
+          _state.copyWith(
+            queue: List.unmodifiable(updatedSongs),
+            currentIndex: keptIndex,
+          ),
+        );
+        return;
+      }
+    }
+
+    // Active song was removed from the active playlist: advance cleanly to the
+    // track at the same clamped index (continuing playback if previously playing).
+    final wasPlaying = _state.isPlaying;
+    final nextIndex =
+        _state.currentIndex.clamp(0, updatedSongs.length - 1);
+    await _loadAndPlayAtIndex(
+      List<Song>.unmodifiable(updatedSongs),
+      nextIndex,
+      autoPlay: wasPlaying,
+      playlistId: playlistId,
+    );
+  }
+
+  /// Loads and starts playing [song], optionally updating the active [queue]
+  /// and tagging [playlistId] when started from a user playlist.
+  Future<bool> playSong(
+    Song song, {
+    List<Song>? queue,
+    String? playlistId,
+  }) async {
     final activeQueue = queue != null && queue.isNotEmpty
         ? List<Song>.unmodifiable(queue)
         : (_state.queue.any((item) => item.id == song.id)
@@ -127,7 +213,14 @@ class PlayerController extends ChangeNotifier {
     final index = activeQueue.indexWhere((item) => item.id == song.id);
     if (index == -1) return false;
 
-    return _loadAndPlayAtIndex(activeQueue, index, autoPlay: true);
+    final effectivePlaylistId = queue != null ? playlistId : _state.activePlaylistId;
+    return _loadAndPlayAtIndex(
+      activeQueue,
+      index,
+      autoPlay: true,
+      playlistId: effectivePlaylistId,
+      updatePlaylistId: queue != null,
+    );
   }
 
   /// Toggles between playing and paused; loads the selected song if needed.
@@ -325,6 +418,8 @@ class PlayerController extends ChangeNotifier {
     List<Song> queue,
     int index, {
     required bool autoPlay,
+    String? playlistId,
+    bool updatePlaylistId = false,
   }) async {
     if (index < 0 || index >= queue.length) return false;
 
@@ -345,6 +440,8 @@ class PlayerController extends ChangeNotifier {
         _state.copyWith(
           queue: queue,
           currentIndex: index,
+          activePlaylistId: updatePlaylistId ? playlistId : null,
+          clearActivePlaylist: updatePlaylistId && playlistId == null,
           isPlaying: false,
           isLoading: false,
           position: Duration.zero,
@@ -361,6 +458,8 @@ class PlayerController extends ChangeNotifier {
       _state.copyWith(
         queue: queue,
         currentIndex: index,
+        activePlaylistId: updatePlaylistId ? playlistId : null,
+        clearActivePlaylist: updatePlaylistId && playlistId == null,
         isLoading: true,
         isPlaying: false,
         position: Duration.zero,

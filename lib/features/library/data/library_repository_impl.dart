@@ -29,6 +29,10 @@ class LibraryRepositoryImpl implements LibraryRepository {
   final AudioStorageService _storage;
   final Mp3MetadataService _metadataService;
 
+  /// Exposes the shared SQLite handle so playlists reuse the single database
+  /// connection without creating a second database file.
+  LibraryDatabase get database => _database;
+
   @override
   Future<List<Song>> getAllSongs() async {
     if (kIsWeb) return const [];
