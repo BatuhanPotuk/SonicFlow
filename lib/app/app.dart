@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../core/constants/app_constants.dart';
 import '../core/theme/theme.dart';
+import '../features/favorites/domain/favorites_repository.dart';
 import '../features/library/domain/library_repository.dart';
 import '../features/player/domain/audio_playback_engine.dart';
 import '../features/playlists/domain/playlist_repository.dart';
@@ -14,12 +15,14 @@ class SonicFlowApp extends StatelessWidget {
     super.key,
     this.libraryRepository,
     this.playlistRepository,
+    this.favoritesRepository,
     this.playbackEngine,
   });
 
   /// Optional dependency overrides for tests.
   final LibraryRepository? libraryRepository;
   final PlaylistRepository? playlistRepository;
+  final FavoritesRepository? favoritesRepository;
   final AudioPlaybackEngine? playbackEngine;
 
   @override
@@ -35,6 +38,7 @@ class SonicFlowApp extends StatelessWidget {
         settings,
         libraryRepository: libraryRepository,
         playlistRepository: playlistRepository,
+        favoritesRepository: favoritesRepository,
         playbackEngine: playbackEngine,
       ),
     );

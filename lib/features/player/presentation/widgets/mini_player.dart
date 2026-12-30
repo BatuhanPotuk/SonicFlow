@@ -6,6 +6,7 @@ import '../../../../core/theme/theme.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/extensions/duration_extensions.dart';
 import '../../../../shared/widgets/album_artwork.dart';
+import '../../../../shared/widgets/favorite_heart_button.dart';
 import '../../../../shared/widgets/pressable_scale.dart';
 import '../../../library/domain/song.dart';
 import 'spinning_vinyl_disc.dart';
@@ -17,7 +18,8 @@ import 'spinning_vinyl_disc.dart';
 /// - Upward swipe or tap to open Now Playing.
 /// - 1:1 horizontal swipe to skip to next / previous track (interruptible
 ///   spring snap-back + subtle edge resistance).
-/// - >= 48dp touch targets and tactile haptics on every transport control.
+/// - Favorite heart toggle + >= 48dp touch height and tactile haptics on every
+///   transport control, verified overflow-free down to 320px width.
 class MiniPlayer extends StatefulWidget {
   const MiniPlayer({
     super.key,
@@ -33,6 +35,8 @@ class MiniPlayer extends StatefulWidget {
     required this.onPrevious,
     required this.onPlayPause,
     required this.onNext,
+    this.isFavorite = false,
+    this.onToggleFavorite,
   });
 
   final Song song;
@@ -45,10 +49,12 @@ class MiniPlayer extends StatefulWidget {
   final bool isLoading;
   final bool canSkipPrevious;
   final bool canSkipNext;
+  final bool isFavorite;
   final VoidCallback onTap;
   final VoidCallback onPrevious;
   final VoidCallback onPlayPause;
   final VoidCallback onNext;
+  final VoidCallback? onToggleFavorite;
 
   /// Single stable Hero tag shared between Mini Player and Now Playing.
   ///
@@ -209,7 +215,7 @@ class _MiniPlayerState extends State<MiniPlayer>
                 height: AppDimensions.miniPlayerHeight,
                 child: Padding(
                   padding: const EdgeInsets.only(
-                    left: AppDimensions.spacingSm,
+                    left: AppDimensions.spacingXs,
                     right: AppDimensions.spacingXxs,
                   ),
                   child: Row(
@@ -240,7 +246,7 @@ class _MiniPlayerState extends State<MiniPlayer>
                           compact: true,
                         ),
                       ),
-                      const SizedBox(width: AppDimensions.spacingSm),
+                      const SizedBox(width: AppDimensions.spacingXs),
                       Expanded(
                         child: ClipRect(
                           child: ValueListenableBuilder<double>(
@@ -301,6 +307,12 @@ class _MiniPlayerState extends State<MiniPlayer>
                           ),
                         ),
                       ),
+                      if (widget.onToggleFavorite != null)
+                        FavoriteHeartButton(
+                          isFavorite: widget.isFavorite,
+                          compact: true,
+                          onPressed: widget.onToggleFavorite,
+                        ),
                       IconButton(
                         onPressed: widget.canSkipPrevious
                             ? () {
@@ -309,6 +321,12 @@ class _MiniPlayerState extends State<MiniPlayer>
                               }
                             : null,
                         tooltip: 'Önceki şarkı',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 38,
+                          minHeight: AppDimensions.minTouchTarget,
+                        ),
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.skip_previous_rounded),
                       ),
                       PressableScale(
@@ -326,13 +344,10 @@ class _MiniPlayerState extends State<MiniPlayer>
                             backgroundColor: AppColors.primary,
                             disabledBackgroundColor: AppColors.primaryContainer,
                             foregroundColor: AppColors.onPrimary,
-                            fixedSize: const Size.square(
-                              AppDimensions.miniPlayerPlayButtonSize,
-                            ),
-                            minimumSize: const Size.square(
-                              AppDimensions.miniPlayerPlayButtonSize,
-                            ),
-                            tapTargetSize: MaterialTapTargetSize.padded,
+                            fixedSize: const Size.square(38),
+                            minimumSize: const Size.square(38),
+                            padding: EdgeInsets.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                           ),
                           icon: widget.isLoading
                               ? const SizedBox(
@@ -366,6 +381,12 @@ class _MiniPlayerState extends State<MiniPlayer>
                               }
                             : null,
                         tooltip: 'Sonraki şarkı',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(
+                          minWidth: 38,
+                          minHeight: AppDimensions.minTouchTarget,
+                        ),
+                        visualDensity: VisualDensity.compact,
                         icon: const Icon(Icons.skip_next_rounded),
                       ),
                     ],

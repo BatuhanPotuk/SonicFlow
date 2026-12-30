@@ -3,6 +3,7 @@ abstract final class AppRoutes {
   static const String home = '/';
   static const String nowPlaying = '/now-playing';
   static const String playlistDetail = '/playlist-detail';
+  static const String favorites = '/favorites';
   static const String placeholder = '/coming-soon';
 
   // Reserved for upcoming feature screens.

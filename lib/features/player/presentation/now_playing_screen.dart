@@ -8,6 +8,8 @@ import '../../../core/theme/theme.dart';
 import '../../../core/utils/file_name_formatter.dart';
 import '../../../shared/extensions/context_extensions.dart';
 import '../../../shared/widgets/album_artwork.dart';
+import '../../../shared/widgets/favorite_heart_button.dart';
+import '../../favorites/presentation/favorites_controller.dart';
 import '../../library/domain/song.dart';
 import '../data/artwork_color_extractor.dart';
 import '../domain/playback_state.dart';
@@ -18,6 +20,20 @@ import 'widgets/playback_controls.dart';
 import 'widgets/playback_seek_bar.dart';
 import 'widgets/queue_bottom_sheet.dart';
 import 'widgets/spinning_vinyl_disc.dart';
+
+/// Optional typed arguments for opening [NowPlayingScreen] with live Favorites
+/// synchronization alongside [PlayerController].
+class NowPlayingArgs {
+  const NowPlayingArgs({
+    required this.controller,
+    this.favoritesController,
+    this.onToggleFavorite,
+  });
+
+  final PlayerController controller;
+  final FavoritesController? favoritesController;
+  final ValueChanged<Song>? onToggleFavorite;
+}
 
 /// Full-screen Now Playing view synchronized with the single [PlayerController].
 ///
@@ -30,14 +46,18 @@ import 'widgets/spinning_vinyl_disc.dart';
 ///   snap-back and [PopScope] back-button safety.
 /// - WCAG-safe dynamic dark background tint derived from real album artwork.
 /// - Minimal [AudioVisualizer.waveform], halo scrubbing [PlaybackSeekBar],
-///   haptic feedback, and drag-and-drop [QueueBottomSheet].
+///   favorite toggle, haptic feedback, and drag-and-drop [QueueBottomSheet].
 class NowPlayingScreen extends StatefulWidget {
   const NowPlayingScreen({
     super.key,
     required this.controller,
+    this.favoritesController,
+    this.onToggleFavorite,
   });
 
   final PlayerController controller;
+  final FavoritesController? favoritesController;
+  final ValueChanged<Song>? onToggleFavorite;
 
   @override
   State<NowPlayingScreen> createState() => _NowPlayingScreenState();
@@ -274,10 +294,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
         }
       },
       child: ListenableBuilder(
-        listenable: widget.controller,
+        listenable: widget.favoritesController != null
+            ? Listenable.merge([widget.controller, widget.favoritesController!])
+            : widget.controller,
         builder: (context, _) {
           final state = widget.controller.state;
           final song = state.currentSong;
+          final isFavorite = song != null &&
+              (widget.favoritesController?.isFavorite(song.id) ??
+                  song.isFavorite);
 
           return ValueListenableBuilder<double>(
             valueListenable: _dragOffsetY,
@@ -338,6 +363,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                   song: song,
                                   state: state,
                                   controller: widget.controller,
+                                  isFavorite: isFavorite,
+                                  onToggleFavorite:
+                                      widget.onToggleFavorite != null
+                                          ? () =>
+                                              widget.onToggleFavorite!(song)
+                                          : null,
                                   isVinylMode: _isVinylMode,
                                   slideDirection: _slideDirection,
                                   dragOffsetX: _dragOffsetX,
@@ -432,6 +463,7 @@ class _NowPlayingBody extends StatelessWidget {
     required this.song,
     required this.state,
     required this.controller,
+    required this.isFavorite,
     required this.isVinylMode,
     required this.slideDirection,
     required this.dragOffsetX,
@@ -440,11 +472,14 @@ class _NowPlayingBody extends StatelessWidget {
     required this.onHorizontalDragStart,
     required this.onHorizontalDragUpdate,
     required this.onHorizontalDragEnd,
+    this.onToggleFavorite,
   });
 
   final Song song;
   final PlaybackState state;
   final PlayerController controller;
+  final bool isFavorite;
+  final VoidCallback? onToggleFavorite;
   final bool isVinylMode;
   final int slideDirection;
   final ValueNotifier<double> dragOffsetX;
@@ -505,63 +540,97 @@ class _NowPlayingBody extends StatelessWidget {
                     onHorizontalDragEnd: onHorizontalDragEnd,
                   ),
                   const SizedBox(height: AppDimensions.spacingLg),
-                  AnimatedSwitcher(
-                    duration:
-                        reduceMotion ? Duration.zero : AppMotion.trackSlide,
-                    switchInCurve: AppMotion.easeOut,
-                    switchOutCurve: AppMotion.easeOut,
-                    transitionBuilder: (child, animation) {
-                      if (reduceMotion) {
-                        return FadeTransition(opacity: animation, child: child);
-                      }
-                      final isIncoming =
-                          child.key == ValueKey('meta-${song.id}');
-                      final startX = isIncoming
-                          ? 0.08 * slideDirection
-                          : -0.08 * slideDirection;
-                      final offset = Tween<Offset>(
-                        begin: Offset(startX, 0),
-                        end: Offset.zero,
-                      ).animate(animation);
-                      return FadeTransition(
-                        opacity: animation,
-                        child: SlideTransition(position: offset, child: child),
-                      );
-                    },
-                    child: Column(
-                      key: ValueKey('meta-${song.id}'),
-                      children: [
-                        Text(
-                          song.title,
-                          style: textTheme.headlineSmall,
-                          textAlign: TextAlign.center,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          song.artist,
-                          style: textTheme.bodyLarge?.copyWith(
-                            color: AppColors.textSecondary,
-                          ),
-                          textAlign: TextAlign.center,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        if (showAlbum) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            song.album,
-                            style: textTheme.bodySmall?.copyWith(
-                              color: AppColors.textMuted,
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: AnimatedSwitcher(
+                          duration: reduceMotion
+                              ? Duration.zero
+                              : AppMotion.trackSlide,
+                          switchInCurve: AppMotion.easeOut,
+                          switchOutCurve: AppMotion.easeOut,
+                          transitionBuilder: (child, animation) {
+                            if (reduceMotion) {
+                              return FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              );
+                            }
+                            final isIncoming =
+                                child.key == ValueKey('meta-${song.id}');
+                            final startX = isIncoming
+                                ? 0.08 * slideDirection
+                                : -0.08 * slideDirection;
+                            final offset = Tween<Offset>(
+                              begin: Offset(startX, 0),
+                              end: Offset.zero,
+                            ).animate(animation);
+                            return FadeTransition(
+                              opacity: animation,
+                              child: SlideTransition(
+                                position: offset,
+                                child: child,
+                              ),
+                            );
+                          },
+                          child: SizedBox(
+                            key: ValueKey('meta-${song.id}'),
+                            width: double.infinity,
+                            child: Column(
+                              crossAxisAlignment: onToggleFavorite != null
+                                  ? CrossAxisAlignment.start
+                                  : CrossAxisAlignment.center,
+                              children: [
+                                Text(
+                                  song.title,
+                                  style: textTheme.headlineSmall,
+                                  textAlign: onToggleFavorite != null
+                                      ? TextAlign.start
+                                      : TextAlign.center,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                const SizedBox(height: 6),
+                                Text(
+                                  song.artist,
+                                  style: textTheme.bodyLarge?.copyWith(
+                                    color: AppColors.textSecondary,
+                                  ),
+                                  textAlign: onToggleFavorite != null
+                                      ? TextAlign.start
+                                      : TextAlign.center,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (showAlbum) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    song.album,
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: AppColors.textMuted,
+                                    ),
+                                    textAlign: onToggleFavorite != null
+                                        ? TextAlign.start
+                                        : TextAlign.center,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                              ],
                             ),
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
                           ),
-                        ],
+                        ),
+                      ),
+                      if (onToggleFavorite != null) ...[
+                        const SizedBox(width: AppDimensions.spacingXs),
+                        FavoriteHeartButton(
+                          isFavorite: isFavorite,
+                          iconSize: AppDimensions.iconMd,
+                          onPressed: onToggleFavorite,
+                        ),
                       ],
-                    ),
+                    ],
                   ),
                   if (state.errorMessage != null) ...[
                     const SizedBox(height: AppDimensions.spacingMd),
