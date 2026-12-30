@@ -7,6 +7,7 @@ import 'package:ses/app/app.dart';
 import 'package:ses/app/shell/widgets/drawer_menu_item.dart';
 import 'package:ses/core/constants/app_constants.dart';
 import 'package:ses/core/theme/theme.dart';
+import 'package:ses/features/favorites/presentation/favorites_screen.dart';
 import 'package:ses/features/library/data/sample_library.dart';
 import 'package:ses/features/library/domain/import_result.dart';
 import 'package:ses/features/library/domain/library_repository.dart';
@@ -648,6 +649,170 @@ void main() {
 
       expect(find.text('Henüz playlist oluşturmadın'), findsOneWidget);
       expect(engine.isPlaying, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'supports full Favorites flow: empty state, heart sync across screens, Play/Shuffle, and non-disruptive unfavorite during playback',
+    (tester) async {
+      _setSize(tester, const Size(375, 812));
+      final engine = FakeAudioPlaybackEngine();
+      final songs = SampleLibrary.songs.take(3).toList();
+      final repo = _InMemoryLibraryRepository(initialSongs: songs);
+
+      await tester.pumpWidget(
+        SonicFlowApp(libraryRepository: repo, playbackEngine: engine),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Open Favorites from Home QuickAccess card -> shows clean Empty State.
+      await tester.tap(find.text('Favoriler').first);
+      await tester.pumpAndSettle();
+      expect(find.byType(FavoritesScreen), findsOneWidget);
+      expect(find.text('Henüz favori şarkın yok'), findsOneWidget);
+      expect(find.text('0 şarkı'), findsOneWidget);
+      // Mini Player and Bottom Navigation stay visible on Favorites screen.
+      expect(find.byType(MiniPlayer), findsOneWidget);
+      expect(find.byType(NavigationBar), findsOneWidget);
+
+      // 2. Navigate to Library via CTA and favorite 2 songs.
+      await tester.tap(find.text('Kütüphaneye Git'));
+      await tester.pumpAndSettle();
+      expect(find.byType(FavoritesScreen), findsNothing);
+
+      final heartButtons = find.byTooltip('Favorilere ekle');
+      expect(heartButtons, findsWidgets);
+      await tester.tap(heartButtons.first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Favorilere ekle').first);
+      await tester.pumpAndSettle();
+
+      // 3. Open Favorites via Side Drawer -> confirms 2 favorited songs.
+      await tester.tap(find.byTooltip('Menüyü aç'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(DrawerMenuItem, 'Favoriler'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FavoritesScreen), findsOneWidget);
+      expect(find.textContaining('2 şarkı'), findsOneWidget);
+
+      // 4. Tap circular Electric Blue Play button -> starts playing via PlayerController.
+      await tester.tap(find.byTooltip('Favorileri oynat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(engine.isPlaying, isTrue);
+
+      // 5. Tap Shuffle -> plays shuffled favorites queue cleanly.
+      await tester.tap(find.byTooltip('Karıştır'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(engine.isPlaying, isTrue);
+
+      // 6. interrupt-ui: Remove the actively playing song from Favorites via Mini Player heart.
+      // Playback MUST NOT stop or crash, while Favorites count drops immediately from 2 -> 1.
+      final playingPathBefore = engine.loadedPath;
+      final miniHeart = find.descendant(
+        of: find.byType(MiniPlayer),
+        matching: find.byTooltip('Favorilerden çıkar'),
+      );
+      expect(miniHeart, findsOneWidget);
+      await tester.tap(miniHeart);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(engine.isPlaying, isTrue);
+      expect(engine.loadedPath, playingPathBefore);
+      expect(find.textContaining('1 şarkı'), findsOneWidget);
+
+      // 7. Open Now Playing and re-favorite the active track -> syncs back to Mini Player & Favorites.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.byType(SpinningVinylDisc),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(NowPlayingScreen), findsOneWidget);
+
+      final nowPlayingHeart = find.descendant(
+        of: find.byType(NowPlayingScreen),
+        matching: find.byTooltip('Favorilere ekle'),
+      );
+      expect(nowPlayingHeart, findsOneWidget);
+      await tester.tap(nowPlayingHeart);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Pause cleanly and close Now Playing.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NowPlayingScreen),
+          matching: find.byTooltip('Duraklat'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Kapat'));
+      await tester.pumpAndSettle();
+
+      // FavoritesScreen and MiniPlayer both reflect the re-favorited song (2 şarkı).
+      expect(find.textContaining('2 şarkı'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.byTooltip('Favorilerden çıkar'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Favorites screen handles worst-case long titles and Reduce Motion at 320x640 without overflow',
+    (tester) async {
+      _setSize(tester, const Size(320, 640));
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+
+      const longSong = Song(
+        id: 'long-fav-1',
+        title:
+            'Çok Uzun Favori Şarkı İsmi Testi - Senfonik Akustik Versiyon (2026)',
+        artist: 'Uzun İsimli Bağımsız İstanbul Müzik Kolektifi Orkestrası',
+        album: 'Bilinmeyen Albüm',
+        duration: Duration(hours: 1, minutes: 5, seconds: 9),
+        artworkIndex: 1,
+        filePath: '/storage/long_fav.mp3',
+        fileName: 'long_fav.mp3',
+      );
+
+      final repo = _InMemoryLibraryRepository(initialSongs: [longSong]);
+      await tester.pumpWidget(
+        SonicFlowApp(
+          libraryRepository: repo,
+          playbackEngine: FakeAudioPlaybackEngine(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Favorite from Mini Player while disableAnimations == true.
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.byTooltip('Favorilere ekle'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open Favorites screen at 320x640 and verify zero overflow.
+      await tester.tap(find.text('Favoriler').first);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(FavoritesScreen), findsOneWidget);
+      expect(find.text(longSong.title), findsWidgets);
       expect(tester.takeException(), isNull);
     },
   );

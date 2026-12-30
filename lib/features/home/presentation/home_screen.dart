@@ -32,6 +32,8 @@ class HomeScreen extends StatelessWidget {
     required this.onOpenCollection,
     required this.onDeleteSong,
     required this.onRetry,
+    this.favoriteSongIds = const {},
+    this.onToggleFavorite,
     this.onAddToPlaylist,
     this.currentSongId,
     this.isPlaying = false,
@@ -41,6 +43,7 @@ class HomeScreen extends StatelessWidget {
   final List<Song> songs;
   final List<Song> recentlyPlayed;
   final List<Song> favorites;
+  final Set<String> favoriteSongIds;
   final List<Song> recentlyAdded;
   final List<Song> mostPlayed;
   final bool isLoading;
@@ -49,6 +52,7 @@ class HomeScreen extends StatelessWidget {
   final bool isPlaying;
   final String? errorMessage;
   final ValueChanged<Song> onSongTap;
+  final ValueChanged<Song>? onToggleFavorite;
   final VoidCallback onImportMp3;
   final VoidCallback onSearchTap;
   final VoidCallback onSeeAllLibrary;
@@ -139,7 +143,7 @@ class HomeScreen extends StatelessWidget {
               QuickAccessEntry(
                 collection: HomeCollection.favorites,
                 count: favorites.length,
-                previewSongs: favorites.isNotEmpty ? favorites : songs,
+                previewSongs: favorites,
               ),
               QuickAccessEntry(
                 collection: HomeCollection.recentlyAdded,
@@ -159,9 +163,11 @@ class HomeScreen extends StatelessWidget {
         sliver: SongListSection(
           title: 'Müzik Kütüphanesi',
           songs: songs,
+          favoriteSongIds: favoriteSongIds,
           currentSongId: currentSongId,
           isPlaying: isPlaying,
           onSongTap: onSongTap,
+          onToggleFavorite: onToggleFavorite,
           onSeeAll: onSeeAllLibrary,
           onAddToPlaylist: onAddToPlaylist,
           onDeleteSong: onDeleteSong,

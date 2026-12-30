@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_motion.dart';
+import '../../features/favorites/domain/favorites_repository.dart';
 import '../../features/library/domain/library_repository.dart';
 import '../../features/player/domain/audio_playback_engine.dart';
 import '../../features/player/presentation/now_playing_screen.dart';
@@ -17,12 +18,23 @@ abstract final class AppRouter {
     RouteSettings settings, {
     LibraryRepository? libraryRepository,
     PlaylistRepository? playlistRepository,
+    FavoritesRepository? favoritesRepository,
     AudioPlaybackEngine? playbackEngine,
   }) {
     final arguments = settings.arguments;
 
     switch (settings.name) {
       case AppRoutes.nowPlaying:
+        if (arguments is NowPlayingArgs) {
+          return _slideUpRoute(
+            NowPlayingScreen(
+              controller: arguments.controller,
+              favoritesController: arguments.favoritesController,
+              onToggleFavorite: arguments.onToggleFavorite,
+            ),
+            settings,
+          );
+        }
         if (arguments is PlayerController) {
           return _slideUpRoute(
             NowPlayingScreen(controller: arguments),
@@ -50,6 +62,7 @@ abstract final class AppRouter {
       builder: (_) => MainShell(
         repository: libraryRepository,
         playlistRepository: playlistRepository,
+        favoritesRepository: favoritesRepository,
         playbackEngine: playbackEngine,
       ),
     );

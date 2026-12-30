@@ -6,6 +6,7 @@ import '../../features/player/presentation/widgets/audio_visualizer.dart';
 import '../extensions/context_extensions.dart';
 import '../extensions/duration_extensions.dart';
 import 'album_artwork.dart';
+import 'favorite_heart_button.dart';
 
 enum _SongMenuAction {
   queue('Sıraya ekle', Icons.queue_music_rounded),
@@ -21,14 +22,16 @@ enum _SongMenuAction {
 }
 
 /// Clean music track row: crisp cover, clear title/artist hierarchy,
-/// right-aligned tabular duration and a single overflow menu.
+/// right-aligned tabular duration, favorite heart toggle, and overflow menu.
 class SongListTile extends StatelessWidget {
   const SongListTile({
     super.key,
     required this.song,
     this.isCurrent = false,
     this.isPlaying = false,
+    this.isFavorite = false,
     this.onTap,
+    this.onToggleFavorite,
     this.onAddToPlaylist,
     this.onDelete,
   });
@@ -40,7 +43,11 @@ class SongListTile extends StatelessWidget {
 
   /// Drives the compact 3-bar mini visualizer on the currently playing row.
   final bool isPlaying;
+
+  /// Whether this track is currently in the user's Favorites.
+  final bool isFavorite;
   final VoidCallback? onTap;
+  final VoidCallback? onToggleFavorite;
   final VoidCallback? onAddToPlaylist;
   final VoidCallback? onDelete;
 
@@ -150,14 +157,30 @@ class SongListTile extends StatelessWidget {
                           : AppColors.textMuted,
                     ),
                   ),
+                  if (onToggleFavorite != null)
+                    FavoriteHeartButton(
+                      isFavorite: isFavorite,
+                      compact: true,
+                      onPressed: onToggleFavorite,
+                    ),
                   PopupMenuButton<_SongMenuAction>(
                     tooltip: 'Şarkı seçenekleri',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: AppDimensions.minTouchTarget,
+                    ),
                     icon: const Icon(
                       Icons.more_vert_rounded,
                       size: AppDimensions.iconSm,
                       color: AppColors.textSecondary,
                     ),
                     onSelected: (action) {
+                      if (action == _SongMenuAction.favorite &&
+                          onToggleFavorite != null) {
+                        onToggleFavorite!();
+                        return;
+                      }
                       if (action == _SongMenuAction.playlist &&
                           onAddToPlaylist != null) {
                         onAddToPlaylist!();
@@ -179,15 +202,24 @@ class SongListTile extends StatelessWidget {
                             child: Row(
                               children: [
                                 Icon(
-                                  action.icon,
+                                  action == _SongMenuAction.favorite &&
+                                          isFavorite
+                                      ? Icons.favorite_rounded
+                                      : action.icon,
                                   size: AppDimensions.iconSm,
                                   color: action == _SongMenuAction.remove
                                       ? AppColors.error
-                                      : null,
+                                      : action == _SongMenuAction.favorite &&
+                                              isFavorite
+                                          ? AppColors.primary
+                                          : null,
                                 ),
                                 const SizedBox(width: AppDimensions.spacingSm),
                                 Text(
-                                  action.label,
+                                  action == _SongMenuAction.favorite &&
+                                          isFavorite
+                                      ? 'Favorilerden çıkar'
+                                      : action.label,
                                   style: action == _SongMenuAction.remove
                                       ? const TextStyle(color: AppColors.error)
                                       : null,

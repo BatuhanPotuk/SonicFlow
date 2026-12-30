@@ -89,7 +89,6 @@ enum DrawerDestination {
     Icons.favorite_outline_rounded,
     Icons.favorite_rounded,
     DrawerSection.music,
-    message: _playbackLater,
   ),
   recentlyPlayed(
     'Son Çalınanlar',

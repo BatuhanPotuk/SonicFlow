@@ -20,18 +20,22 @@ class LibraryScreen extends StatelessWidget {
     required this.onImportMp3,
     required this.onSongTap,
     required this.onDeleteSong,
+    this.favoriteSongIds = const {},
+    this.onToggleFavorite,
     this.onAddToPlaylist,
     this.currentSongId,
     this.isPlaying = false,
   });
 
   final List<Song> songs;
+  final Set<String> favoriteSongIds;
   final bool isLoading;
   final bool isImporting;
   final String? currentSongId;
   final bool isPlaying;
   final VoidCallback onImportMp3;
   final ValueChanged<Song> onSongTap;
+  final ValueChanged<Song>? onToggleFavorite;
   final ValueChanged<Song>? onAddToPlaylist;
   final ValueChanged<Song> onDeleteSong;
 
@@ -108,7 +112,11 @@ class LibraryScreen extends StatelessWidget {
                   song: song,
                   isCurrent: isCurrent,
                   isPlaying: isCurrent && isPlaying,
+                  isFavorite: favoriteSongIds.contains(song.id),
                   onTap: () => onSongTap(song),
+                  onToggleFavorite: onToggleFavorite != null
+                      ? () => onToggleFavorite!(song)
+                      : null,
                   onAddToPlaylist: onAddToPlaylist != null
                       ? () => onAddToPlaylist!(song)
                       : null,

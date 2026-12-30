@@ -5,12 +5,14 @@ import '../../../../core/errors/app_exception.dart';
 import '../../../playlists/domain/playlist.dart';
 import '../../domain/song.dart';
 
-/// SQLite persistence layer for SonicFlow's music library and playlists.
+/// SQLite persistence layer for SonicFlow's music library, playlists, and favorites.
 ///
 /// Schema history:
 /// - v1: `songs` table + `idx_songs_added_at`
 /// - v2: `playlists` and `playlist_tracks` tables with `ON DELETE CASCADE`,
 ///       `UNIQUE(playlist_id, song_id)`, and ordered `position` index.
+/// - v3: `favorites` table with `UNIQUE(song_id)`, `ON DELETE CASCADE`,
+///       `idx_favorites_added_at`, and safe backfill from legacy `songs.is_favorite`.
 class LibraryDatabase {
   LibraryDatabase({
     DatabaseFactory? factory,
@@ -21,7 +23,8 @@ class LibraryDatabase {
   static const String songsTable = 'songs';
   static const String playlistsTable = 'playlists';
   static const String playlistTracksTable = 'playlist_tracks';
-  static const int _schemaVersion = 2;
+  static const String favoritesTable = 'favorites';
+  static const int _schemaVersion = 3;
 
   final DatabaseFactory _factory;
   final String? customDatabasePath;
@@ -83,12 +86,37 @@ class LibraryDatabase {
     );
 
     await _createPlaylistTables(db);
+    await _createFavoritesTable(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
     if (oldVersion < 2) {
       await _createPlaylistTables(db);
     }
+    if (oldVersion < 3) {
+      await _createFavoritesTable(db);
+      // Backfill any existing songs marked favorite in v1/v2 without losing data.
+      await db.execute('''
+        INSERT OR IGNORE INTO $favoritesTable (song_id, added_at)
+        SELECT id, added_at FROM $songsTable WHERE is_favorite = 1
+      ''');
+    }
+  }
+
+  Future<void> _createFavoritesTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $favoritesTable (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        song_id TEXT NOT NULL UNIQUE,
+        added_at INTEGER NOT NULL,
+        FOREIGN KEY (song_id) REFERENCES $songsTable(id) ON DELETE CASCADE
+      )
+    ''');
+
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_favorites_added_at
+      ON $favoritesTable (added_at DESC)
+    ''');
   }
 
   Future<void> _createPlaylistTables(Database db) async {
@@ -452,6 +480,164 @@ class LibraryDatabase {
       if (error is LibraryDatabaseException) rethrow;
       throw LibraryDatabaseException(
         'Şarkı çalma listesinden çıkarılamadı.',
+        cause: error,
+      );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Favorites
+  // ---------------------------------------------------------------------------
+
+  /// Returns all favorite songs ordered from most recently favorited to oldest.
+  Future<List<Song>> fetchFavoriteSongs() async {
+    try {
+      final db = await _open();
+      final rows = await db.rawQuery('''
+        SELECT
+          s.id,
+          s.title,
+          s.artist,
+          s.album,
+          s.file_path,
+          s.file_name,
+          s.duration_ms,
+          s.cover_path,
+          s.content_hash,
+          s.added_at,
+          s.artwork_index,
+          1 AS is_favorite,
+          s.play_count
+        FROM $favoritesTable f
+        INNER JOIN $songsTable s ON s.id = f.song_id
+        ORDER BY f.added_at DESC, f.id DESC
+      ''');
+      return rows.map(Song.fromDbMap).toList(growable: false);
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Favori şarkılar okunamadı.',
+        cause: error,
+      );
+    }
+  }
+
+  /// Adds [songId] to favorites atomically, ignoring duplicates via
+  /// `UNIQUE(song_id)` and keeping `songs.is_favorite` synchronized.
+  ///
+  /// Returns `true` if the song was newly added, or `false` if already present.
+  Future<bool> addFavorite({
+    required String songId,
+    required DateTime now,
+  }) async {
+    try {
+      final db = await _open();
+      return await db.transaction<bool>((txn) async {
+        final insertedId = await txn.insert(
+          favoritesTable,
+          {
+            'song_id': songId,
+            'added_at': now.millisecondsSinceEpoch,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        await txn.update(
+          songsTable,
+          {'is_favorite': 1},
+          where: 'id = ?',
+          whereArgs: [songId],
+        );
+        return insertedId > 0;
+      });
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Şarkı favorilere eklenemedi.',
+        cause: error,
+      );
+    }
+  }
+
+  /// Removes [songId] from favorites atomically while keeping the song itself
+  /// intact in `songs` and any playlists.
+  ///
+  /// Returns `true` if a favorite record was removed.
+  Future<bool> removeFavorite(String songId) async {
+    try {
+      final db = await _open();
+      return await db.transaction<bool>((txn) async {
+        final removed = await txn.delete(
+          favoritesTable,
+          where: 'song_id = ?',
+          whereArgs: [songId],
+        );
+        await txn.update(
+          songsTable,
+          {'is_favorite': 0},
+          where: 'id = ?',
+          whereArgs: [songId],
+        );
+        return removed > 0;
+      });
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Şarkı favorilerden çıkarılamadı.',
+        cause: error,
+      );
+    }
+  }
+
+  /// Atomically toggles [songId] in favorites and returns the new favorite state.
+  Future<bool> toggleFavorite({
+    required String songId,
+    required DateTime now,
+  }) async {
+    try {
+      final db = await _open();
+      return await db.transaction<bool>((txn) async {
+        final existing = await txn.query(
+          favoritesTable,
+          columns: ['id'],
+          where: 'song_id = ?',
+          whereArgs: [songId],
+          limit: 1,
+        );
+        if (existing.isNotEmpty) {
+          await txn.delete(
+            favoritesTable,
+            where: 'song_id = ?',
+            whereArgs: [songId],
+          );
+          await txn.update(
+            songsTable,
+            {'is_favorite': 0},
+            where: 'id = ?',
+            whereArgs: [songId],
+          );
+          return false;
+        }
+
+        await txn.insert(
+          favoritesTable,
+          {
+            'song_id': songId,
+            'added_at': now.millisecondsSinceEpoch,
+          },
+          conflictAlgorithm: ConflictAlgorithm.ignore,
+        );
+        await txn.update(
+          songsTable,
+          {'is_favorite': 1},
+          where: 'id = ?',
+          whereArgs: [songId],
+        );
+        return true;
+      });
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Favori durumu güncellenemedi.',
         cause: error,
       );
     }

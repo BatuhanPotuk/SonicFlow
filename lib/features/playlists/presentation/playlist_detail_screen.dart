@@ -7,6 +7,8 @@ import '../../../core/theme/theme.dart';
 import '../../../shared/extensions/context_extensions.dart';
 import '../../../shared/extensions/duration_extensions.dart';
 import '../../../shared/widgets/album_artwork.dart';
+import '../../../shared/widgets/favorite_heart_button.dart';
+import '../../favorites/presentation/favorites_controller.dart';
 import '../../library/domain/song.dart';
 import '../../library/presentation/library_controller.dart';
 import '../../player/presentation/player_controller.dart';
@@ -26,17 +28,21 @@ class PlaylistDetailArgs {
     required this.onPlayPlaylist,
     required this.onDeletePlaylist,
     required this.onRemoveSongFromPlaylist,
+    this.favoritesController,
+    this.onToggleFavorite,
   });
 
   final String playlistId;
   final PlaylistsController playlistsController;
   final LibraryController libraryController;
   final PlayerController playerController;
+  final FavoritesController? favoritesController;
   final Future<void> Function(Playlist playlist, {Song? startSong})
       onPlayPlaylist;
   final Future<bool> Function(Playlist playlist) onDeletePlaylist;
   final Future<void> Function(Playlist playlist, Song song)
       onRemoveSongFromPlaylist;
+  final ValueChanged<Song>? onToggleFavorite;
 }
 
 /// Detail screen for a single playlist: collage artwork, metadata summary,
@@ -119,12 +125,15 @@ class PlaylistDetailScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final listenables = <Listenable>[
+      args.playlistsController,
+      args.libraryController,
+      args.playerController,
+      if (args.favoritesController != null) args.favoritesController!,
+    ];
+
     return ListenableBuilder(
-      listenable: Listenable.merge([
-        args.playlistsController,
-        args.libraryController,
-        args.playerController,
-      ]),
+      listenable: Listenable.merge(listenables),
       builder: (context, _) {
         final playlist = args.playlistsController.playlistById(args.playlistId);
         if (playlist == null) {
@@ -282,15 +291,22 @@ class PlaylistDetailScreen extends StatelessWidget {
                       itemBuilder: (context, index) {
                         final song = playlist.songs[index];
                         final isCurrent = song.id == activeSongId;
+                        final isFav = args.favoritesController
+                                ?.isFavorite(song.id) ??
+                            song.isFavorite;
                         return _PlaylistTrackRow(
                           key: ValueKey('pl-track-${playlist.id}-${song.id}'),
                           song: song,
                           isCurrent: isCurrent,
                           isPlaying: isCurrent && playerState.isPlaying,
+                          isFavorite: isFav,
                           onTap: () {
                             HapticFeedback.selectionClick();
                             args.onPlayPlaylist(playlist, startSong: song);
                           },
+                          onToggleFavorite: args.onToggleFavorite != null
+                              ? () => args.onToggleFavorite!(song)
+                              : null,
                           onRemove: () async {
                             HapticFeedback.selectionClick();
                             await args.onRemoveSongFromPlaylist(playlist, song);
@@ -317,14 +333,18 @@ class _PlaylistTrackRow extends StatelessWidget {
     required this.song,
     required this.isCurrent,
     required this.isPlaying,
+    required this.isFavorite,
     required this.onTap,
     required this.onRemove,
+    this.onToggleFavorite,
   });
 
   final Song song;
   final bool isCurrent;
   final bool isPlaying;
+  final bool isFavorite;
   final VoidCallback onTap;
+  final VoidCallback? onToggleFavorite;
   final VoidCallback onRemove;
 
   @override
@@ -433,9 +453,20 @@ class _PlaylistTrackRow extends StatelessWidget {
                           : AppColors.textMuted,
                     ),
                   ),
+                  if (onToggleFavorite != null)
+                    FavoriteHeartButton(
+                      isFavorite: isFavorite,
+                      compact: true,
+                      onPressed: onToggleFavorite,
+                    ),
                   IconButton(
                     onPressed: onRemove,
                     tooltip: 'Playlistten çıkar',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(
+                      minWidth: 40,
+                      minHeight: AppDimensions.minTouchTarget,
+                    ),
                     icon: const Icon(
                       Icons.remove_circle_outline_rounded,
                       size: AppDimensions.iconSm,
