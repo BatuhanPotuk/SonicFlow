@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 
 import '../../core/constants/app_constants.dart';
@@ -239,18 +237,19 @@ class _MainShellState extends State<MainShell> {
     if (shuffle) {
       final playable =
           favorites.where((s) => !s.isMissingFile).toList(growable: false);
-      final source = playable.isNotEmpty ? playable : favorites;
-      final shuffled = List<Song>.of(source)..shuffle(math.Random());
-      final target = shuffled.first;
-      final exists = await _repository.fileExists(target);
-      if (!mounted) return;
-      if (!exists) {
-        _showSnackBar(
-          'Ses dosyası bulunamadı. Dosya silinmiş veya taşınmış olabilir.',
-        );
+      if (playable.isEmpty) {
+        final exists = await _repository.fileExists(favorites.first);
+        if (!mounted) return;
+        if (!exists) {
+          _showSnackBar(
+            'Ses dosyası bulunamadı. Dosya silinmiş veya taşınmış olabilir.',
+          );
+          return;
+        }
+        await _playerController.playShuffled(favorites);
         return;
       }
-      await _playerController.playSong(target, queue: shuffled);
+      await _playerController.playShuffled(playable);
       return;
     }
 

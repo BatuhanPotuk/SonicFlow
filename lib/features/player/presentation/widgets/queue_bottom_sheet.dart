@@ -7,6 +7,7 @@ import '../../../../core/theme/theme.dart';
 import '../../../../shared/extensions/context_extensions.dart';
 import '../../../../shared/widgets/album_artwork.dart';
 import '../../../library/domain/song.dart';
+import '../../domain/playback_state.dart';
 import '../player_controller.dart';
 import 'audio_visualizer.dart';
 
@@ -82,7 +83,7 @@ class QueueBottomSheet extends StatelessWidget {
                           ),
                           const SizedBox(height: 2),
                           Text(
-                            '${queue.length} şarkı · sürükleyerek sırala',
+                            _queueSubtitle(state),
                             style: context.textTheme.bodySmall,
                           ),
                         ],
@@ -139,7 +140,7 @@ class QueueBottomSheet extends StatelessWidget {
                         isPlaying: state.isPlaying,
                         onTap: () {
                           HapticFeedback.selectionClick();
-                          controller.playSong(song, queue: queue);
+                          controller.playSong(song);
                         },
                       );
                     },
@@ -150,6 +151,21 @@ class QueueBottomSheet extends StatelessWidget {
         },
       ),
     );
+  }
+
+  String _queueSubtitle(PlaybackState state) {
+    final parts = <String>['${state.queue.length} şarkı'];
+    if (state.isShuffleEnabled) parts.add('Karıştırma açık');
+    switch (state.repeatMode) {
+      case PlaybackRepeatMode.off:
+        break;
+      case PlaybackRepeatMode.all:
+        parts.add('Tekrar: Tümü');
+      case PlaybackRepeatMode.one:
+        parts.add('Tekrar: Tek şarkı');
+    }
+    if (parts.length == 1) parts.add('sürükleyerek sırala');
+    return parts.join(' · ');
   }
 
   Widget _buildDraggedProxy(

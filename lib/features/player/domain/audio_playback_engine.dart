@@ -1,3 +1,5 @@
+import 'playback_state.dart';
+
 /// Platform-neutral contract for the single centralized audio playback engine.
 ///
 /// Production uses `just_audio` + `audio_service`; unit and widget tests inject
@@ -19,11 +21,17 @@ abstract interface class AudioPlaybackEngine {
   /// Emits when Stop is triggered externally from the notification panel.
   Stream<void> get externalStopStream;
 
-  /// Syncs whether Previous/Next controls are active in external media surfaces.
+  /// Syncs transport capabilities and repeat/shuffle mode to external media surfaces.
   void updateTransportCapabilities({
     required bool canSkipPrevious,
     required bool canSkipNext,
+    bool isShuffleEnabled = false,
+    PlaybackRepeatMode repeatMode = PlaybackRepeatMode.off,
   });
+
+  /// Applies [mode] to the underlying audio engine (e.g. `just_audio` `LoopMode.one`
+  /// for gapless single-track repeat) without introducing a parallel player.
+  Future<void> setRepeatMode(PlaybackRepeatMode mode);
 
   /// Loads a local audio file at [filePath] and returns its decoded duration.
   ///

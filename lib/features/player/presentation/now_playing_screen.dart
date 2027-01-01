@@ -353,8 +353,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                       children: [
                         _NowPlayingTopBar(
                           onClose: _requestClose,
-                          onOpenQueue:
-                              state.queue.isNotEmpty ? _openQueueSheet : null,
                         ),
                         Expanded(
                           child: song == null
@@ -369,6 +367,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                           ? () =>
                                               widget.onToggleFavorite!(song)
                                           : null,
+                                  onOpenQueue: state.queue.isNotEmpty
+                                      ? _openQueueSheet
+                                      : null,
                                   isVinylMode: _isVinylMode,
                                   slideDirection: _slideDirection,
                                   dragOffsetX: _dragOffsetX,
@@ -398,11 +399,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 class _NowPlayingTopBar extends StatelessWidget {
   const _NowPlayingTopBar({
     required this.onClose,
-    this.onOpenQueue,
   });
 
   final VoidCallback onClose;
-  final VoidCallback? onOpenQueue;
 
   @override
   Widget build(BuildContext context) {
@@ -444,14 +443,7 @@ class _NowPlayingTopBar extends StatelessWidget {
               ],
             ),
           ),
-          if (onOpenQueue != null)
-            IconButton(
-              icon: const Icon(Icons.queue_music_rounded),
-              tooltip: 'Sıradakiler',
-              onPressed: onOpenQueue,
-            )
-          else
-            const SizedBox(width: AppDimensions.minTouchTarget),
+          const SizedBox(width: AppDimensions.minTouchTarget),
         ],
       ),
     );
@@ -473,6 +465,7 @@ class _NowPlayingBody extends StatelessWidget {
     required this.onHorizontalDragUpdate,
     required this.onHorizontalDragEnd,
     this.onToggleFavorite,
+    this.onOpenQueue,
   });
 
   final Song song;
@@ -480,6 +473,7 @@ class _NowPlayingBody extends StatelessWidget {
   final PlayerController controller;
   final bool isFavorite;
   final VoidCallback? onToggleFavorite;
+  final VoidCallback? onOpenQueue;
   final bool isVinylMode;
   final int slideDirection;
   final ValueNotifier<double> dragOffsetX;
@@ -497,9 +491,17 @@ class _NowPlayingBody extends StatelessWidget {
     final canStop = state.isPlaying || state.position > Duration.zero;
     final canSkipPrev = state.hasPrevious || state.position > Duration.zero;
 
-    final prevSong =
-        state.hasPrevious ? state.queue[state.currentIndex - 1] : null;
-    final nextSong = state.hasNext ? state.queue[state.currentIndex + 1] : null;
+    final prevSong = state.currentIndex > 0
+        ? state.queue[state.currentIndex - 1]
+        : (state.repeatMode == PlaybackRepeatMode.all && state.queue.length > 1
+            ? state.queue.last
+            : null);
+    final nextSong = state.currentIndex >= 0 &&
+            state.currentIndex < state.queue.length - 1
+        ? state.queue[state.currentIndex + 1]
+        : (state.repeatMode == PlaybackRepeatMode.all && state.queue.length > 1
+            ? state.queue.first
+            : null);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -507,7 +509,7 @@ class _NowPlayingBody extends StatelessWidget {
           AppDimensions.nowPlayingArtworkMaxWidth,
           math.min(
             constraints.maxWidth - AppDimensions.spacingXxl,
-            constraints.maxHeight * 0.42,
+            constraints.maxHeight * 0.36,
           ),
         ).clamp(140.0, AppDimensions.nowPlayingArtworkMaxWidth);
 
@@ -516,7 +518,7 @@ class _NowPlayingBody extends StatelessWidget {
             AppDimensions.spacingXl,
             AppDimensions.spacingXs,
             AppDimensions.spacingXl,
-            AppDimensions.spacingLg,
+            AppDimensions.spacingMd,
           ),
           child: Center(
             child: ConstrainedBox(
@@ -539,7 +541,8 @@ class _NowPlayingBody extends StatelessWidget {
                     onHorizontalDragUpdate: onHorizontalDragUpdate,
                     onHorizontalDragEnd: onHorizontalDragEnd,
                   ),
-                  const SizedBox(height: AppDimensions.spacingLg),
+                  const SizedBox(height: AppDimensions.spacingMd),
+                  // Row 1 — Track Info (Left: Title + Artist, Right: Favorites Heart)
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
@@ -578,45 +581,29 @@ class _NowPlayingBody extends StatelessWidget {
                             key: ValueKey('meta-${song.id}'),
                             width: double.infinity,
                             child: Column(
-                              crossAxisAlignment: onToggleFavorite != null
-                                  ? CrossAxisAlignment.start
-                                  : CrossAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
                                   song.title,
-                                  style: textTheme.headlineSmall,
-                                  textAlign: onToggleFavorite != null
-                                      ? TextAlign.start
-                                      : TextAlign.center,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  song.artist,
-                                  style: textTheme.bodyLarge?.copyWith(
-                                    color: AppColors.textSecondary,
+                                  style: textTheme.headlineSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
                                   ),
-                                  textAlign: onToggleFavorite != null
-                                      ? TextAlign.start
-                                      : TextAlign.center,
+                                  textAlign: TextAlign.start,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                if (showAlbum) ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    song.album,
-                                    style: textTheme.bodySmall?.copyWith(
-                                      color: AppColors.textMuted,
-                                    ),
-                                    textAlign: onToggleFavorite != null
-                                        ? TextAlign.start
-                                        : TextAlign.center,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                const SizedBox(height: 4),
+                                Text(
+                                  showAlbum
+                                      ? '${song.artist} · ${song.album}'
+                                      : song.artist,
+                                  style: textTheme.bodyLarge?.copyWith(
+                                    color: AppColors.textSecondary,
                                   ),
-                                ],
+                                  textAlign: TextAlign.start,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ],
                             ),
                           ),
@@ -633,13 +620,13 @@ class _NowPlayingBody extends StatelessWidget {
                     ],
                   ),
                   if (state.errorMessage != null) ...[
-                    const SizedBox(height: AppDimensions.spacingMd),
+                    const SizedBox(height: AppDimensions.spacingSm),
                     _InlineErrorBanner(
                       message: state.errorMessage!,
                       onDismiss: controller.clearError,
                     ),
                   ],
-                  const SizedBox(height: AppDimensions.spacingLg),
+                  const SizedBox(height: AppDimensions.spacingMd),
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppDimensions.spacingSm,
@@ -649,24 +636,35 @@ class _NowPlayingBody extends StatelessWidget {
                       progress: state.progress,
                     ),
                   ),
-                  const SizedBox(height: AppDimensions.spacingXs),
+                  const SizedBox(height: AppDimensions.spacingXxs),
+                  // Row 2 — Seek Bar with Tabular Elapsed / Total Durations
                   PlaybackSeekBar(
                     position: state.position,
                     duration: state.effectiveDuration,
                     enabled: !state.isLoading,
                     onSeek: controller.seek,
                   ),
-                  const SizedBox(height: AppDimensions.spacingMd),
+                  const SizedBox(height: AppDimensions.spacingSm),
+                  // Row 3 — Primary 5-Button Control Bar (Shuffle, Prev, Play, Next, Repeat)
                   PlaybackControls(
                     isPlaying: state.isPlaying,
                     isLoading: state.isLoading,
                     canSkipPrevious: canSkipPrev,
                     canSkipNext: state.hasNext,
-                    canStop: canStop,
+                    isShuffleEnabled: state.isShuffleEnabled,
+                    repeatMode: state.repeatMode,
+                    onToggleShuffle: controller.toggleShuffle,
                     onPrevious: controller.skipToPrevious,
                     onPlayPause: controller.togglePlayPause,
                     onNext: controller.skipToNext,
+                    onCycleRepeat: controller.cycleRepeatMode,
+                  ),
+                  const SizedBox(height: AppDimensions.spacingXs),
+                  // Row 4 — Bottom Utility Bar (Left: Stop, Right: Queue)
+                  _NowPlayingBottomRow(
+                    canStop: canStop,
                     onStop: controller.stop,
+                    onOpenQueue: onOpenQueue,
                   ),
                 ],
               ),
@@ -674,6 +672,58 @@ class _NowPlayingBody extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+class _NowPlayingBottomRow extends StatelessWidget {
+  const _NowPlayingBottomRow({
+    required this.canStop,
+    required this.onStop,
+    this.onOpenQueue,
+  });
+
+  final bool canStop;
+  final VoidCallback onStop;
+  final VoidCallback? onOpenQueue;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        IconButton(
+          onPressed: canStop
+              ? () {
+                  HapticFeedback.selectionClick();
+                  onStop();
+                }
+              : null,
+          tooltip: 'Durdur',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(
+            minWidth: AppDimensions.minTouchTarget,
+            minHeight: AppDimensions.minTouchTarget,
+          ),
+          icon: const Icon(Icons.stop_circle_outlined),
+          iconSize: AppDimensions.iconMd,
+          color: AppColors.textSecondary,
+          disabledColor: AppColors.textMuted.withValues(alpha: 0.4),
+        ),
+        IconButton(
+          onPressed: onOpenQueue,
+          tooltip: 'Sıradakiler',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(
+            minWidth: AppDimensions.minTouchTarget,
+            minHeight: AppDimensions.minTouchTarget,
+          ),
+          icon: const Icon(Icons.queue_music_rounded),
+          iconSize: AppDimensions.iconMd,
+          color: AppColors.textSecondary,
+          disabledColor: AppColors.textMuted.withValues(alpha: 0.4),
+        ),
+      ],
     );
   }
 }

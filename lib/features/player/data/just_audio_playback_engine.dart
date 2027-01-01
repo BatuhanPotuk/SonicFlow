@@ -5,6 +5,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../../../core/errors/app_exception.dart';
 import '../domain/audio_playback_engine.dart';
+import '../domain/playback_state.dart';
 import 'background_audio_service.dart';
 
 /// Concrete [AudioPlaybackEngine] powered by `just_audio` and backed by
@@ -70,11 +71,31 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   void updateTransportCapabilities({
     required bool canSkipPrevious,
     required bool canSkipNext,
+    bool isShuffleEnabled = false,
+    PlaybackRepeatMode repeatMode = PlaybackRepeatMode.off,
   }) {
     _audioHandler?.updateTransportCapabilities(
       canSkipPrevious: canSkipPrevious,
       canSkipNext: canSkipNext,
+      isShuffleEnabled: isShuffleEnabled,
+      repeatMode: repeatMode,
     );
+  }
+
+  @override
+  Future<void> setRepeatMode(PlaybackRepeatMode mode) async {
+    try {
+      final handler = _audioHandler;
+      if (handler != null) {
+        await handler.setRepeatModeState(mode);
+      } else {
+        await _player.setLoopMode(
+          mode == PlaybackRepeatMode.one ? LoopMode.one : LoopMode.off,
+        );
+      }
+    } catch (error) {
+      debugPrint('JustAudioPlaybackEngine.setRepeatMode failed: $error');
+    }
   }
 
   @override

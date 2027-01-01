@@ -9,6 +9,7 @@ import 'package:just_audio/just_audio.dart';
 
 import '../../../core/theme/app_colors.dart';
 import '../../../core/utils/file_name_formatter.dart';
+import '../domain/playback_state.dart';
 import 'lock_screen_artwork_resolver.dart';
 
 /// Android/iOS background audio handler backed by a single `just_audio`
@@ -55,6 +56,8 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
   bool _resumeAfterInterruption = false;
   bool _canSkipPrevious = false;
   bool _canSkipNext = false;
+  bool _isShuffleEnabled = false;
+  PlaybackRepeatMode _repeatMode = PlaybackRepeatMode.off;
   bool _suppressNextStopBroadcast = false;
   int _metadataToken = 0;
 
@@ -102,16 +105,33 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
     );
   }
 
-  /// Updates whether Previous / Next buttons should appear on lock screen & notification.
+  /// Updates Previous/Next capabilities and Shuffle/Repeat state on lock screen
+  /// & notification surfaces.
   void updateTransportCapabilities({
     required bool canSkipPrevious,
     required bool canSkipNext,
+    bool isShuffleEnabled = false,
+    PlaybackRepeatMode repeatMode = PlaybackRepeatMode.off,
   }) {
-    if (_canSkipPrevious == canSkipPrevious && _canSkipNext == canSkipNext) {
+    if (_canSkipPrevious == canSkipPrevious &&
+        _canSkipNext == canSkipNext &&
+        _isShuffleEnabled == isShuffleEnabled &&
+        _repeatMode == repeatMode) {
       return;
     }
     _canSkipPrevious = canSkipPrevious;
     _canSkipNext = canSkipNext;
+    _isShuffleEnabled = isShuffleEnabled;
+    _repeatMode = repeatMode;
+    _broadcastState(_player.playbackEvent);
+  }
+
+  /// Syncs native `just_audio` single-track looping with SonicFlow's repeat mode.
+  Future<void> setRepeatModeState(PlaybackRepeatMode mode) async {
+    _repeatMode = mode;
+    await _player.setLoopMode(
+      mode == PlaybackRepeatMode.one ? LoopMode.one : LoopMode.off,
+    );
     _broadcastState(_player.playbackEvent);
   }
 
@@ -355,8 +375,20 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
         bufferedPosition: _player.bufferedPosition,
         speed: _player.speed,
         queueIndex: event.currentIndex,
+        repeatMode: _mapRepeatMode(_repeatMode),
+        shuffleMode: _isShuffleEnabled
+            ? AudioServiceShuffleMode.all
+            : AudioServiceShuffleMode.none,
       ),
     );
+  }
+
+  AudioServiceRepeatMode _mapRepeatMode(PlaybackRepeatMode mode) {
+    return switch (mode) {
+      PlaybackRepeatMode.off => AudioServiceRepeatMode.none,
+      PlaybackRepeatMode.all => AudioServiceRepeatMode.all,
+      PlaybackRepeatMode.one => AudioServiceRepeatMode.one,
+    };
   }
 
   AudioProcessingState _mapProcessingState(ProcessingState state) {

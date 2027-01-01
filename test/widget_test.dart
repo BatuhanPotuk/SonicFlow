@@ -816,6 +816,124 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Now Playing 4-row control block supports Shuffle, Repeat (Off -> All -> One -> Off), Queue, and Mini Player sync at 375px without overflow',
+    (tester) async {
+      _setSize(tester, const Size(375, 812));
+      final engine = FakeAudioPlaybackEngine();
+      final songs = SampleLibrary.songs.take(3).toList();
+      final repo = _InMemoryLibraryRepository(initialSongs: songs);
+
+      await tester.pumpWidget(
+        SonicFlowApp(libraryRepository: repo, playbackEngine: engine),
+      );
+      await tester.pumpAndSettle();
+
+      // Start playback and open Now Playing.
+      await tester.tap(find.byTooltip('Oynat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(MiniPlayer),
+          matching: find.byType(SpinningVinylDisc),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.byType(NowPlayingScreen), findsOneWidget);
+
+      // Verify all 5 primary buttons + bottom row controls exist without overflow.
+      final nowPlaying = find.byType(NowPlayingScreen);
+      expect(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Karıştırma kapalı')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Önceki şarkı')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Duraklat')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Sonraki şarkı')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Tekrar kapalı')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Durdur')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Sıradakiler')),
+        findsOneWidget,
+      );
+
+      // Toggle Shuffle ON -> keeps active song playing & updates tooltip/engine.
+      final activePathBefore = engine.loadedPath;
+      await tester.tap(find.byTooltip('Karıştırma kapalı'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.byTooltip('Karıştırma açık'), findsOneWidget);
+      expect(engine.isShuffleEnabled, isTrue);
+      expect(engine.loadedPath, activePathBefore);
+      expect(engine.isPlaying, isTrue);
+
+      // Cycle Repeat: Off -> All -> One -> Off.
+      await tester.tap(find.byTooltip('Tekrar kapalı'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.byTooltip('Tekrar: Tümü'), findsOneWidget);
+      expect(find.byIcon(Icons.repeat_rounded), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Tekrar: Tümü'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.byTooltip('Tekrar: Tek şarkı'), findsOneWidget);
+      expect(find.byIcon(Icons.repeat_one_rounded), findsOneWidget);
+
+      // Open Queue sheet from Row 4 -> reflects live Shuffle + Repeat One state.
+      await tester.tap(find.byTooltip('Sıradakiler'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.textContaining('Karıştırma açık'), findsOneWidget);
+      expect(find.textContaining('Tekrar: Tek şarkı'), findsOneWidget);
+      await tester.tap(find.byTooltip('Kapat').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      // Cycle Repeat back to Off and disable Shuffle cleanly.
+      await tester.tap(find.byTooltip('Tekrar: Tek şarkı'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.byTooltip('Tekrar kapalı'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Karıştırma açık'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
+      expect(find.byTooltip('Karıştırma kapalı'), findsOneWidget);
+      expect(engine.isShuffleEnabled, isFalse);
+
+      // Pause and close Now Playing -> Mini Player stays synced cleanly.
+      await tester.tap(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Duraklat')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(of: nowPlaying, matching: find.byTooltip('Kapat')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(NowPlayingScreen), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _DelayedLibraryRepository implements LibraryRepository {
