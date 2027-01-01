@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -12,6 +13,7 @@ import 'package:ses/features/player/data/artwork_color_extractor.dart';
 import 'package:ses/features/player/data/background_audio_service.dart';
 import 'package:ses/features/player/data/lock_screen_artwork_resolver.dart';
 import 'package:ses/features/player/domain/audio_playback_engine.dart';
+import 'package:ses/features/player/domain/playback_state.dart';
 import 'package:ses/features/player/presentation/player_controller.dart';
 
 class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
@@ -37,6 +39,10 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
   bool isPlaying = false;
   bool canSkipPrevious = false;
   bool canSkipNext = false;
+  bool isShuffleEnabled = false;
+  PlaybackRepeatMode repeatMode = PlaybackRepeatMode.off;
+  PlaybackRepeatMode engineRepeatMode = PlaybackRepeatMode.off;
+  int loadFileCount = 0;
   bool disposed = false;
 
   @override
@@ -64,9 +70,18 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
   void updateTransportCapabilities({
     required bool canSkipPrevious,
     required bool canSkipNext,
+    bool isShuffleEnabled = false,
+    PlaybackRepeatMode repeatMode = PlaybackRepeatMode.off,
   }) {
     this.canSkipPrevious = canSkipPrevious;
     this.canSkipNext = canSkipNext;
+    this.isShuffleEnabled = isShuffleEnabled;
+    this.repeatMode = repeatMode;
+  }
+
+  @override
+  Future<void> setRepeatMode(PlaybackRepeatMode mode) async {
+    engineRepeatMode = mode;
   }
 
   @override
@@ -86,6 +101,7 @@ class FakeAudioPlaybackEngine implements AudioPlaybackEngine {
         'Ses dosyası çalınamadı. Dosya bozuk veya desteklenmiyor olabilir.',
       );
     }
+    loadFileCount++;
     loadedPath = filePath;
     loadedTrackId = trackId;
     loadedTitle = title;
@@ -653,6 +669,206 @@ void main() {
       expect(controller.activePlaylistId, isNull);
       expect(controller.isPlaying, isFalse);
       expect(controller.currentSong?.id, '1');
+
+      controller.dispose();
+    },
+  );
+
+  test(
+    'Shuffle preserves current song without interrupting playback, supports Next/Previous, and restores original queue on disable',
+    () async {
+      final engine = FakeAudioPlaybackEngine();
+      final songs = [
+        _song('1', 'Track One'),
+        _song('2', 'Track Two'),
+        _song('3', 'Track Three'),
+        _song('4', 'Track Four'),
+        _song('5', 'Track Five'),
+      ];
+      final controller = PlayerController(
+        engine: engine,
+        fileExistsCheck: (_) async => true,
+        random: math.Random(42),
+      );
+
+      // Start on Track Three (index 2).
+      await controller.playSong(songs[2], queue: songs);
+      final loadsBeforeShuffle = engine.loadFileCount;
+      expect(controller.currentSong?.id, '3');
+      expect(controller.isPlaying, isTrue);
+      expect(controller.isShuffleEnabled, isFalse);
+
+      // 1 & 5. Enable Shuffle -> Track Three stays active & uninterrupted at index 0.
+      controller.toggleShuffle();
+      expect(controller.isShuffleEnabled, isTrue);
+      expect(engine.isShuffleEnabled, isTrue);
+      expect(controller.currentSong?.id, '3');
+      expect(controller.state.currentIndex, 0);
+      expect(controller.isPlaying, isTrue);
+      expect(engine.loadFileCount, loadsBeforeShuffle);
+      expect(controller.state.queue.map((s) => s.id).toSet(), {'1', '2', '3', '4', '5'});
+
+      // 3 & 4. Next & Previous traverse the shuffled queue consistently.
+      final expectedSecondId = controller.state.queue[1].id;
+      final expectedThirdId = controller.state.queue[2].id;
+      expect(expectedSecondId, isNot('3'));
+      await controller.skipToNext();
+      expect(controller.currentSong?.id, expectedSecondId);
+      await controller.skipToNext();
+      expect(controller.currentSong?.id, expectedThirdId);
+      await controller.skipToPrevious();
+      expect(controller.currentSong?.id, expectedSecondId);
+
+      // 2 & 6. Disable Shuffle -> restores exact original order and locates active track cleanly.
+      controller.toggleShuffle();
+      expect(controller.isShuffleEnabled, isFalse);
+      expect(engine.isShuffleEnabled, isFalse);
+      expect(
+        controller.state.queue.map((s) => s.id).toList(),
+        ['1', '2', '3', '4', '5'],
+      );
+      expect(controller.currentSong?.id, expectedSecondId);
+      expect(
+        controller.state.currentIndex,
+        ['1', '2', '3', '4', '5'].indexOf(expectedSecondId),
+      );
+      expect(controller.isPlaying, isTrue);
+
+      controller.dispose();
+    },
+  );
+
+  test(
+    'Repeat cycles Off -> All -> One -> Off, syncs engine & notification/lock screen, and handles completion accurately',
+    () async {
+      final engine = FakeAudioPlaybackEngine();
+      final songs = [
+        _song('1', 'Track One'),
+        _song('2', 'Track Two'),
+      ];
+      final controller = PlayerController(
+        engine: engine,
+        fileExistsCheck: (_) async => true,
+      );
+
+      await controller.playSong(songs[1], queue: songs);
+      expect(controller.repeatMode, PlaybackRepeatMode.off);
+      expect(engine.canSkipNext, isFalse);
+
+      // 10. Off -> All -> One -> Off cycle.
+      controller.cycleRepeatMode();
+      expect(controller.repeatMode, PlaybackRepeatMode.all);
+      expect(engine.repeatMode, PlaybackRepeatMode.all);
+      expect(engine.engineRepeatMode, PlaybackRepeatMode.all);
+      // Repeat All enables Next even on the last track (synced to notification & lock screen).
+      expect(engine.canSkipNext, isTrue);
+
+      // 8 & 11. Track completion on final track with Repeat All wraps cleanly to Track One.
+      engine.emitCompleted();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.currentSong?.id, '1');
+      expect(controller.isPlaying, isTrue);
+
+      // 14 & 15. Lock screen / Notification Previous on index 0 wraps to last track under Repeat All.
+      engine.emitNotificationSkipPrevious();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.currentSong?.id, '2');
+      expect(controller.isPlaying, isTrue);
+
+      // Switch to Repeat One.
+      controller.cycleRepeatMode();
+      expect(controller.repeatMode, PlaybackRepeatMode.one);
+      expect(engine.engineRepeatMode, PlaybackRepeatMode.one);
+      expect(engine.repeatMode, PlaybackRepeatMode.one);
+
+      // 9. Track completion on Repeat One restarts the exact same track from 0:00.
+      engine.emitPosition(const Duration(minutes: 2));
+      await Future<void>.delayed(Duration.zero);
+      engine.emitCompleted();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.currentSong?.id, '2');
+      expect(controller.position, Duration.zero);
+      expect(controller.isPlaying, isTrue);
+
+      // Switch back to Repeat Off.
+      controller.cycleRepeatMode();
+      expect(controller.repeatMode, PlaybackRepeatMode.off);
+      expect(engine.engineRepeatMode, PlaybackRepeatMode.off);
+      expect(engine.canSkipNext, isFalse);
+
+      // 7. Track completion on final track with Repeat Off pauses and resets to 0:00.
+      engine.emitCompleted();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.currentSong?.id, '2');
+      expect(controller.isPlaying, isFalse);
+      expect(controller.position, Duration.zero);
+
+      controller.dispose();
+    },
+  );
+
+  test(
+    'Shuffle + Repeat All together avoid back-to-back repeats across rounds, and handles single-track & empty queues safely',
+    () async {
+      final engine = FakeAudioPlaybackEngine();
+      final controller = PlayerController(
+        engine: engine,
+        fileExistsCheck: (_) async => true,
+        random: math.Random(7),
+      );
+
+      // Empty queue safety on rapid Shuffle / Repeat toggles.
+      controller.toggleShuffle();
+      controller.cycleRepeatMode();
+      controller.cycleRepeatMode();
+      controller.cycleRepeatMode();
+      controller.toggleShuffle();
+      expect(controller.currentSong, isNull);
+      expect(controller.isShuffleEnabled, isFalse);
+      expect(controller.repeatMode, PlaybackRepeatMode.off);
+
+      // Single-song queue with Shuffle + Repeat All restarts cleanly without crash.
+      final solo = [_song('solo', 'Solo Track')];
+      await controller.playSong(solo.first, queue: solo);
+      controller.toggleShuffle();
+      controller.setRepeatMode(PlaybackRepeatMode.all);
+      engine.emitPosition(const Duration(minutes: 1));
+      await Future<void>.delayed(Duration.zero);
+      engine.emitCompleted();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.currentSong?.id, 'solo');
+      expect(controller.position, Duration.zero);
+      expect(controller.isPlaying, isTrue);
+
+      // Multi-song playlist queue with Shuffle + Repeat All -> wrapping round never
+      // repeats the finishing track immediately at index 0.
+      final playlist = [
+        _song('p1', 'Playlist 1'),
+        _song('p2', 'Playlist 2'),
+        _song('p3', 'Playlist 3'),
+      ];
+      await controller.playShuffled(playlist, playlistId: 'pl-shuffle');
+      expect(controller.isShuffleEnabled, isTrue);
+      expect(controller.activePlaylistId, 'pl-shuffle');
+
+      // Advance to the end of the first shuffled round.
+      await controller.skipToNext();
+      await controller.skipToNext();
+      final lastTrackOfRound1 = controller.currentSong!.id;
+
+      // Wrap via notification Next -> starts new shuffled round with a different first track.
+      engine.emitNotificationSkipNext();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(controller.state.currentIndex, 0);
+      expect(controller.currentSong?.id, isNot(lastTrackOfRound1));
+      expect(controller.isPlaying, isTrue);
+
+      // Disabling Shuffle restores the exact original playlist order.
+      controller.toggleShuffle();
+      expect(
+        controller.state.queue.map((s) => s.id).toList(),
+        ['p1', 'p2', 'p3'],
+      );
 
       controller.dispose();
     },

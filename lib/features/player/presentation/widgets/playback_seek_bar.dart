@@ -103,6 +103,11 @@ class _PlaybackSeekBarState extends State<PlaybackSeekBar> {
               children: [
                 SliderTheme(
                   data: Theme.of(context).sliderTheme.copyWith(
+                        activeTrackColor: AppColors.primary,
+                        inactiveTrackColor: AppColors.border,
+                        thumbColor: isDragging
+                            ? AppColors.primaryLight
+                            : AppColors.primary,
                         trackHeight: isDragging
                             ? 6.0
                             : AppDimensions.sliderTrackHeight,
