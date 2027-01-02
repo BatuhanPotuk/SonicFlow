@@ -12,18 +12,52 @@ import 'background_audio_service.dart';
 /// [SonicFlowAudioHandler] on Android/iOS for background playback and
 /// interactive notification media controls.
 class JustAudioPlaybackEngine implements AudioPlaybackEngine {
-  JustAudioPlaybackEngine({
+  factory JustAudioPlaybackEngine({
     AudioPlayer? audioPlayer,
     SonicFlowAudioHandler? audioHandler,
-  })  : _audioHandler =
-            audioHandler ?? (audioPlayer == null ? BackgroundAudioService.instance : null),
-        _ownsPlayer = audioPlayer == null &&
-            audioHandler == null &&
-            BackgroundAudioService.instance == null,
-        _player = audioPlayer ??
-            audioHandler?.player ??
-            BackgroundAudioService.instance?.player ??
-            AudioPlayer() {
+  }) {
+    final resolvedHandler = audioHandler ??
+        (audioPlayer == null ? BackgroundAudioService.instance : null);
+    final ownsPlayer = audioPlayer == null &&
+        audioHandler == null &&
+        BackgroundAudioService.instance == null;
+
+    AndroidEqualizer? equalizer;
+    AndroidLoudnessEnhancer? loudnessEnhancer;
+    AudioPlayer resolvedPlayer;
+
+    if (audioPlayer != null) {
+      resolvedPlayer = audioPlayer;
+    } else if (resolvedHandler != null) {
+      resolvedPlayer = resolvedHandler.player;
+      equalizer = resolvedHandler.androidEqualizer;
+      loudnessEnhancer = resolvedHandler.androidLoudnessEnhancer;
+    } else {
+      equalizer = AndroidEqualizer();
+      loudnessEnhancer = AndroidLoudnessEnhancer();
+      resolvedPlayer = AudioPlayer(
+        audioPipeline: AudioPipeline(
+          androidAudioEffects: [equalizer, loudnessEnhancer],
+        ),
+      );
+    }
+
+    return JustAudioPlaybackEngine._internal(
+      resolvedHandler,
+      ownsPlayer,
+      resolvedPlayer,
+      androidEqualizer: equalizer,
+      androidLoudnessEnhancer: loudnessEnhancer,
+    );
+  }
+
+  JustAudioPlaybackEngine._internal(
+    this._audioHandler,
+    this._ownsPlayer,
+    this._player, {
+    required this.androidEqualizer,
+    required this.androidLoudnessEnhancer,
+  }) {
     _stateSub = _player.playerStateStream.listen((state) {
       final isCompleted = state.processingState == ProcessingState.completed;
       if (isCompleted && !_wasCompleted) {
@@ -38,6 +72,13 @@ class JustAudioPlaybackEngine implements AudioPlaybackEngine {
   final SonicFlowAudioHandler? _audioHandler;
   final bool _ownsPlayer;
   final AudioPlayer _player;
+
+  /// Exposes the single shared [AudioPlayer] and its native Android audio
+  /// effects so the equalizer binds to the exact same audio session.
+  AudioPlayer get player => _player;
+  SonicFlowAudioHandler? get audioHandler => _audioHandler;
+  final AndroidEqualizer? androidEqualizer;
+  final AndroidLoudnessEnhancer? androidLoudnessEnhancer;
   final StreamController<void> _completedController =
       StreamController<void>.broadcast();
   StreamSubscription<PlayerState>? _stateSub;

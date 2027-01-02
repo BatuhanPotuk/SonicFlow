@@ -17,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : AudioServiceActivity() {
     companion object {
         private const val NOTIFICATION_CHANNEL = "com.example.ses/notifications"
+        private const val EQUALIZER_CHANNEL = "com.example.ses/equalizer"
         private const val NOTIFICATION_PERMISSION_REQUEST_CODE = 1001
     }
 
@@ -28,6 +29,37 @@ class MainActivity : AudioServiceActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "requestNotificationPermission" -> requestNotificationPermission(result)
+                    else -> result.notImplemented()
+                }
+            }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, EQUALIZER_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "isDynamicsProcessingAvailable" -> {
+                        result.success(SonicFlowEqualizerBridge.isAvailable())
+                    }
+                    "attachSession" -> {
+                        val sessionId = call.argument<Int>("audioSessionId") ?: -1
+                        result.success(SonicFlowEqualizerBridge.attachSession(sessionId))
+                    }
+                    "applyParameters" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: false
+                        val rawGains = call.argument<List<Number>>("gains") ?: emptyList()
+                        val gains = rawGains.map { it.toDouble() }
+                        val preampDb = call.argument<Number>("preampDb")?.toDouble() ?: 0.0
+                        result.success(
+                            SonicFlowEqualizerBridge.applyParameters(
+                                enabled = enabled,
+                                gains = gains,
+                                preampDb = preampDb
+                            )
+                        )
+                    }
+                    "release" -> {
+                        SonicFlowEqualizerBridge.release()
+                        result.success(true)
+                    }
                     else -> result.notImplemented()
                 }
             }

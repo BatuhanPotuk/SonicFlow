@@ -1,11 +1,15 @@
+import 'dart:convert';
+
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../../../../core/errors/app_exception.dart';
+import '../../../equalizer/domain/equalizer_models.dart';
 import '../../../playlists/domain/playlist.dart';
 import '../../domain/song.dart';
 
-/// SQLite persistence layer for SonicFlow's music library, playlists, and favorites.
+/// SQLite persistence layer for SonicFlow's music library, playlists,
+/// favorites, and equalizer settings/presets.
 ///
 /// Schema history:
 /// - v1: `songs` table + `idx_songs_added_at`
@@ -13,6 +17,8 @@ import '../../domain/song.dart';
 ///       `UNIQUE(playlist_id, song_id)`, and ordered `position` index.
 /// - v3: `favorites` table with `UNIQUE(song_id)`, `ON DELETE CASCADE`,
 ///       `idx_favorites_added_at`, and safe backfill from legacy `songs.is_favorite`.
+/// - v4: `equalizer_settings` (singleton row) and `equalizer_presets` (user
+///       custom profiles) preserving all existing songs, playlists, and favorites.
 class LibraryDatabase {
   LibraryDatabase({
     DatabaseFactory? factory,
@@ -24,7 +30,9 @@ class LibraryDatabase {
   static const String playlistsTable = 'playlists';
   static const String playlistTracksTable = 'playlist_tracks';
   static const String favoritesTable = 'favorites';
-  static const int _schemaVersion = 3;
+  static const String equalizerSettingsTable = 'equalizer_settings';
+  static const String equalizerPresetsTable = 'equalizer_presets';
+  static const int _schemaVersion = 4;
 
   final DatabaseFactory _factory;
   final String? customDatabasePath;
@@ -87,6 +95,7 @@ class LibraryDatabase {
 
     await _createPlaylistTables(db);
     await _createFavoritesTable(db);
+    await _createEqualizerTables(db);
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -101,6 +110,36 @@ class LibraryDatabase {
         SELECT id, added_at FROM $songsTable WHERE is_favorite = 1
       ''');
     }
+    if (oldVersion < 4) {
+      await _createEqualizerTables(db);
+    }
+  }
+
+  Future<void> _createEqualizerTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $equalizerSettingsTable (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        enabled INTEGER NOT NULL DEFAULT 0,
+        active_preset_id TEXT NOT NULL DEFAULT 'normal',
+        band_gains_json TEXT NOT NULL DEFAULT '[]',
+        bass_boost REAL NOT NULL DEFAULT 0.0,
+        treble_boost REAL NOT NULL DEFAULT 0.0,
+        preamp_db REAL NOT NULL DEFAULT 0.0,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $equalizerPresetsTable (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        band_gains_json TEXT NOT NULL,
+        bass_boost REAL NOT NULL DEFAULT 0.0,
+        treble_boost REAL NOT NULL DEFAULT 0.0,
+        preamp_db REAL NOT NULL DEFAULT 0.0,
+        created_at INTEGER NOT NULL
+      )
+    ''');
   }
 
   Future<void> _createFavoritesTable(Database db) async {
@@ -640,6 +679,157 @@ class LibraryDatabase {
         'Favori durumu güncellenemedi.',
         cause: error,
       );
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Equalizer Settings & Custom Presets
+  // ---------------------------------------------------------------------------
+
+  Future<PersistedEqualizerSettings?> fetchEqualizerSettings() async {
+    try {
+      final db = await _open();
+      final rows = await db.query(
+        equalizerSettingsTable,
+        where: 'id = 1',
+        limit: 1,
+      );
+      if (rows.isEmpty) return null;
+      final row = rows.first;
+      return PersistedEqualizerSettings(
+        isEnabled: ((row['enabled'] as int?) ?? 0) == 1,
+        activePresetId: (row['active_preset_id'] as String?) ??
+            BuiltInEqualizerPresets.normalPresetId,
+        bandGains: _decodeGainList(row['band_gains_json'] as String?),
+        bassBoost: ((row['bass_boost'] as num?) ?? 0.0).toDouble(),
+        trebleBoost: ((row['treble_boost'] as num?) ?? 0.0).toDouble(),
+        preampDb: ((row['preamp_db'] as num?) ?? 0.0).toDouble(),
+      );
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Ekolayzer ayarları okunamadı.',
+        cause: error,
+      );
+    }
+  }
+
+  Future<void> upsertEqualizerSettings({
+    required PersistedEqualizerSettings settings,
+    required DateTime now,
+  }) async {
+    try {
+      final db = await _open();
+      await db.insert(
+        equalizerSettingsTable,
+        {
+          'id': 1,
+          'enabled': settings.isEnabled ? 1 : 0,
+          'active_preset_id': settings.activePresetId,
+          'band_gains_json': jsonEncode(settings.bandGains),
+          'bass_boost': settings.bassBoost,
+          'treble_boost': settings.trebleBoost,
+          'preamp_db': settings.preampDb,
+          'updated_at': now.millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Ekolayzer ayarları kaydedilemedi.',
+        cause: error,
+      );
+    }
+  }
+
+  Future<List<EqualizerPreset>> fetchEqualizerPresets() async {
+    try {
+      final db = await _open();
+      final rows = await db.query(
+        equalizerPresetsTable,
+        orderBy: 'created_at DESC',
+      );
+      return rows.map((row) {
+        final createdAtMs = (row['created_at'] as int?) ?? 0;
+        return EqualizerPreset(
+          id: row['id'] as String,
+          name: row['name'] as String,
+          bandGains: _decodeGainList(row['band_gains_json'] as String?),
+          bassBoost: ((row['bass_boost'] as num?) ?? 0.0).toDouble(),
+          trebleBoost: ((row['treble_boost'] as num?) ?? 0.0).toDouble(),
+          preampDb: ((row['preamp_db'] as num?) ?? 0.0).toDouble(),
+          isBuiltIn: false,
+          createdAt: createdAtMs > 0
+              ? DateTime.fromMillisecondsSinceEpoch(createdAtMs)
+              : null,
+        );
+      }).toList(growable: false);
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Ekolayzer profilleri okunamadı.',
+        cause: error,
+      );
+    }
+  }
+
+  Future<void> insertEqualizerPreset({
+    required EqualizerPreset preset,
+    required DateTime now,
+  }) async {
+    try {
+      final db = await _open();
+      await db.insert(
+        equalizerPresetsTable,
+        {
+          'id': preset.id,
+          'name': preset.name,
+          'band_gains_json': jsonEncode(preset.bandGains),
+          'bass_boost': preset.bassBoost,
+          'treble_boost': preset.trebleBoost,
+          'preamp_db': preset.preampDb,
+          'created_at': now.millisecondsSinceEpoch,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Ekolayzer profili kaydedilemedi.',
+        cause: error,
+      );
+    }
+  }
+
+  Future<void> deleteEqualizerPreset(String presetId) async {
+    try {
+      final db = await _open();
+      await db.delete(
+        equalizerPresetsTable,
+        where: 'id = ?',
+        whereArgs: [presetId],
+      );
+    } catch (error) {
+      if (error is LibraryDatabaseException) rethrow;
+      throw LibraryDatabaseException(
+        'Ekolayzer profili silinemedi.',
+        cause: error,
+      );
+    }
+  }
+
+  List<double> _decodeGainList(String? rawJson) {
+    if (rawJson == null || rawJson.isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! List) return const [];
+      return decoded
+          .whereType<num>()
+          .map((value) => value.toDouble())
+          .toList(growable: false);
+    } catch (_) {
+      return const [];
     }
   }
 

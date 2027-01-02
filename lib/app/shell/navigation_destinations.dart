@@ -118,8 +118,6 @@ enum DrawerDestination {
     Icons.equalizer_rounded,
     Icons.equalizer_rounded,
     DrawerSection.audioTools,
-    isComingSoon: true,
-    message: _toolsLater,
   ),
   formatConverter(
     'Format Dönüştürücü',

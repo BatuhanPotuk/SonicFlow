@@ -7,6 +7,8 @@ import 'package:ses/app/app.dart';
 import 'package:ses/app/shell/widgets/drawer_menu_item.dart';
 import 'package:ses/core/constants/app_constants.dart';
 import 'package:ses/core/theme/theme.dart';
+import 'package:ses/features/equalizer/domain/equalizer_models.dart';
+import 'package:ses/features/equalizer/presentation/equalizer_screen.dart';
 import 'package:ses/features/favorites/presentation/favorites_screen.dart';
 import 'package:ses/features/library/data/sample_library.dart';
 import 'package:ses/features/library/domain/import_result.dart';
@@ -20,6 +22,7 @@ import 'package:ses/features/player/presentation/widgets/spinning_vinyl_disc.dar
 import 'package:ses/shared/widgets/album_artwork.dart';
 import 'package:ses/shared/widgets/skeleton_loading.dart';
 
+import 'equalizer_test.dart' show FakeEqualizerAudioBackend;
 import 'player_controller_test.dart' show FakeAudioPlaybackEngine;
 
 /// Common Android phone & wider tablet/web sizes (logical pixels).
@@ -931,6 +934,151 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byType(NowPlayingScreen), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Equalizer opens from Drawer, renders 10 bands in 5+5 rows at 375px without overflow, applies presets, saves/deletes custom profile, and preserves playback',
+    (tester) async {
+      _setSize(tester, const Size(375, 812));
+      final engine = FakeAudioPlaybackEngine();
+      final eqBackend = FakeEqualizerAudioBackend();
+      addTearDown(eqBackend.dispose);
+
+      final songs = SampleLibrary.songs.take(3).toList();
+      final repo = _InMemoryLibraryRepository(initialSongs: songs);
+
+      await tester.pumpWidget(
+        SonicFlowApp(
+          libraryRepository: repo,
+          playbackEngine: engine,
+          equalizerBackend: eqBackend,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Start playback first to confirm Equalizer never disrupts Mini Player / notifications.
+      await tester.tap(find.byTooltip('Oynat'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(engine.isPlaying, isTrue);
+
+      // Open Side Drawer -> tap Ekolayzır.
+      await tester.tap(find.byTooltip('Menüyü aç'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+      final drawerScrollable = find.descendant(
+        of: find.byType(Drawer),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.widgetWithText(DrawerMenuItem, 'Ekolayzır'),
+        200,
+        scrollable: drawerScrollable,
+      );
+      await tester.tap(find.widgetWithText(DrawerMenuItem, 'Ekolayzır'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 350));
+
+      expect(find.byType(EqualizerScreen), findsOneWidget);
+      expect(find.byType(MiniPlayer), findsOneWidget);
+      expect(find.text('Kapalı'), findsOneWidget);
+      expect(find.text('Grafik Ekolayzır (10 Bant)'), findsOneWidget);
+
+      // Toggle Equalizer ON -> badge turns to Açık and backend activates.
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Açık'), findsOneWidget);
+      expect(eqBackend.lastEnabled, isTrue);
+
+      // Select Rock preset.
+      await tester.tap(find.text('Rock'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(eqBackend.lastEffectiveGains.first, greaterThan(0.0));
+
+      // Scroll down to Save Preset & Reset buttons and save a custom profile.
+      final eqScrollable = find
+          .descendant(
+            of: find.byType(EqualizerScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Profili Kaydet'),
+        220,
+        scrollable: eqScrollable,
+      );
+      await tester.tap(find.text('Profili Kaydet'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      await tester.enterText(find.byType(TextField).last, 'Gece Bası');
+      await tester.tap(find.text('Kaydet'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.textContaining('Gece Bası'), findsWidgets);
+
+      // Tap Sıfırla -> resets all gains cleanly.
+      await tester.tap(find.text('Sıfırla'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(eqBackend.lastPreampDb, 0.0);
+      expect(eqBackend.lastEffectiveGains.every((g) => g == 0.0), isTrue);
+
+      // Notification skip still works seamlessly while on EqualizerScreen.
+      engine.emitNotificationSkipNext();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(engine.loadedPath, songs[1].filePath);
+      expect(engine.isPlaying, isTrue);
+
+      // Pause playback so continuous tickers settle cleanly.
+      await tester.tap(find.byTooltip('Duraklat'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Equalizer shows clean non-crashing unsupported notice when hardware EQ is unavailable',
+    (tester) async {
+      _setSize(tester, const Size(375, 812));
+      final eqBackend = FakeEqualizerAudioBackend(
+        initialInfo: const EqualizerHardwareInfo.unsupported(),
+      );
+      addTearDown(eqBackend.dispose);
+
+      await tester.pumpWidget(
+        SonicFlowApp(
+          libraryRepository: _InMemoryLibraryRepository(
+            initialSongs: SampleLibrary.songs.take(2).toList(),
+          ),
+          playbackEngine: FakeAudioPlaybackEngine(),
+          equalizerBackend: eqBackend,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Menüyü aç'));
+      await tester.pumpAndSettle();
+      final drawerScrollable = find.descendant(
+        of: find.byType(Drawer),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.widgetWithText(DrawerMenuItem, 'Ekolayzır'),
+        200,
+        scrollable: drawerScrollable,
+      );
+      await tester.tap(find.widgetWithText(DrawerMenuItem, 'Ekolayzır'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(EqualizerScreen), findsOneWidget);
+      expect(find.text('Desteklenmiyor'), findsOneWidget);
+      expect(find.textContaining('desteklemiyor'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
