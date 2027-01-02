@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../core/theme/app_motion.dart';
+import '../../features/equalizer/domain/equalizer_engine.dart';
+import '../../features/equalizer/domain/equalizer_repository.dart';
 import '../../features/favorites/domain/favorites_repository.dart';
 import '../../features/library/domain/library_repository.dart';
 import '../../features/player/domain/audio_playback_engine.dart';
@@ -19,6 +21,8 @@ abstract final class AppRouter {
     LibraryRepository? libraryRepository,
     PlaylistRepository? playlistRepository,
     FavoritesRepository? favoritesRepository,
+    EqualizerRepository? equalizerRepository,
+    EqualizerAudioBackend? equalizerBackend,
     AudioPlaybackEngine? playbackEngine,
   }) {
     final arguments = settings.arguments;
@@ -63,6 +67,8 @@ abstract final class AppRouter {
         repository: libraryRepository,
         playlistRepository: playlistRepository,
         favoritesRepository: favoritesRepository,
+        equalizerRepository: equalizerRepository,
+        equalizerBackend: equalizerBackend,
         playbackEngine: playbackEngine,
       ),
     );

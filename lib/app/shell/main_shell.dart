@@ -1,6 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../../core/constants/app_constants.dart';
+import '../../features/equalizer/data/android_equalizer_backend.dart';
+import '../../features/equalizer/data/equalizer_repository_impl.dart';
+import '../../features/equalizer/domain/equalizer_engine.dart';
+import '../../features/equalizer/domain/equalizer_models.dart';
+import '../../features/equalizer/domain/equalizer_repository.dart';
+import '../../features/equalizer/presentation/equalizer_controller.dart';
+import '../../features/equalizer/presentation/equalizer_screen.dart';
 import '../../features/favorites/data/favorites_repository_impl.dart';
 import '../../features/favorites/domain/favorites_repository.dart';
 import '../../features/favorites/presentation/favorites_controller.dart';
@@ -12,6 +19,7 @@ import '../../features/library/domain/library_repository.dart';
 import '../../features/library/domain/song.dart';
 import '../../features/library/presentation/library_controller.dart';
 import '../../features/library/presentation/library_screen.dart';
+import '../../features/player/data/just_audio_playback_engine.dart';
 import '../../features/player/domain/audio_playback_engine.dart';
 import '../../features/player/presentation/now_playing_screen.dart';
 import '../../features/player/presentation/player_controller.dart';
@@ -32,18 +40,22 @@ import 'navigation_destinations.dart';
 import 'widgets/main_bottom_navigation.dart';
 import 'widgets/music_drawer.dart';
 
-/// App shell: drawer + tab bodies + Favorites view + pinned mini player + bottom navigation.
+enum _ShellOverlay { none, favorites, equalizer }
+
+/// App shell: drawer + tab bodies + Favorites/Equalizer views + pinned mini player + bottom navigation.
 ///
-/// Owns one [LibraryController] (SQLite persistence), one [PlaylistsController],
-/// one [FavoritesController] all sharing the single SQLite database, and one
+/// Owns one [LibraryController], one [PlaylistsController], one [FavoritesController],
+/// one [EqualizerController] all sharing the single SQLite database, and one
 /// centralized [PlayerController] (`just_audio` + `audio_service`) so every
-/// screen stays synchronized.
+/// screen and audio DSP effect stays synchronized on the single `AudioPlayer`.
 class MainShell extends StatefulWidget {
   const MainShell({
     super.key,
     this.repository,
     this.playlistRepository,
     this.favoritesRepository,
+    this.equalizerRepository,
+    this.equalizerBackend,
     this.playbackEngine,
   });
 
@@ -51,6 +63,8 @@ class MainShell extends StatefulWidget {
   final LibraryRepository? repository;
   final PlaylistRepository? playlistRepository;
   final FavoritesRepository? favoritesRepository;
+  final EqualizerRepository? equalizerRepository;
+  final EqualizerAudioBackend? equalizerBackend;
   final AudioPlaybackEngine? playbackEngine;
 
   @override
@@ -62,13 +76,18 @@ class _MainShellState extends State<MainShell> {
   late final bool _ownsRepository;
   late final PlaylistRepository _playlistRepository;
   late final FavoritesRepository _favoritesRepository;
+  late final EqualizerRepository _equalizerRepository;
+  late final AudioPlaybackEngine _playbackEngine;
+  late final EqualizerAudioBackend _equalizerBackend;
+  late final bool _ownsEqualizerBackend;
   late final LibraryController _libraryController;
   late final PlaylistsController _playlistsController;
   late final FavoritesController _favoritesController;
+  late final EqualizerController _equalizerController;
   late final PlayerController _playerController;
 
   AppTab _tab = AppTab.home;
-  bool _showingFavorites = false;
+  _ShellOverlay _overlay = _ShellOverlay.none;
   String? _lastShownPlayerError;
 
   @override
@@ -88,12 +107,33 @@ class _MainShellState extends State<MainShell> {
             : _InMemoryFallbackFavoritesRepository(
                 librarySongsProvider: () => _libraryController.songs,
               ));
+    _equalizerRepository = widget.equalizerRepository ??
+        (_repository is LibraryRepositoryImpl
+            ? EqualizerRepositoryImpl(database: _repository.database)
+            : _InMemoryFallbackEqualizerRepository());
+
+    _playbackEngine = widget.playbackEngine ?? JustAudioPlaybackEngine();
+    _ownsEqualizerBackend = widget.equalizerBackend == null;
+    final engine = _playbackEngine;
+    _equalizerBackend = widget.equalizerBackend ??
+        (engine is JustAudioPlaybackEngine
+            ? AndroidEqualizerAudioBackend(
+                player: engine.player,
+                audioHandler: engine.audioHandler,
+                androidEqualizer: engine.androidEqualizer,
+                androidLoudnessEnhancer: engine.androidLoudnessEnhancer,
+              )
+            : _UnsupportedFallbackEqualizerBackend());
 
     _libraryController = LibraryController(repository: _repository);
     _playlistsController = PlaylistsController(repository: _playlistRepository);
     _favoritesController = FavoritesController(repository: _favoritesRepository);
+    _equalizerController = EqualizerController(
+      repository: _equalizerRepository,
+      backend: _equalizerBackend,
+    );
     _playerController = PlayerController(
-      engine: widget.playbackEngine,
+      engine: _playbackEngine,
       fileExistsCheck: _repository.fileExists,
     );
 
@@ -102,12 +142,17 @@ class _MainShellState extends State<MainShell> {
     _libraryController.loadLibrary();
     _playlistsController.loadPlaylists();
     _favoritesController.loadFavorites();
+    _equalizerController.load();
   }
 
   @override
   void dispose() {
     _libraryController.removeListener(_onLibraryChanged);
     _playerController.removeListener(_onPlayerChanged);
+    _equalizerController.dispose();
+    if (_ownsEqualizerBackend) {
+      _equalizerBackend.dispose();
+    }
     _playerController.dispose();
     _favoritesController.dispose();
     _playlistsController.dispose();
@@ -135,23 +180,29 @@ class _MainShellState extends State<MainShell> {
   }
 
   void _selectTab(AppTab tab) {
-    if (tab != _tab || _showingFavorites) {
+    if (tab != _tab || _overlay != _ShellOverlay.none) {
       setState(() {
         _tab = tab;
-        _showingFavorites = false;
+        _overlay = _ShellOverlay.none;
       });
     }
   }
 
   void _openFavorites() {
-    if (!_showingFavorites) {
-      setState(() => _showingFavorites = true);
+    if (_overlay != _ShellOverlay.favorites) {
+      setState(() => _overlay = _ShellOverlay.favorites);
     }
   }
 
-  void _closeFavorites() {
-    if (_showingFavorites) {
-      setState(() => _showingFavorites = false);
+  void _openEqualizer() {
+    if (_overlay != _ShellOverlay.equalizer) {
+      setState(() => _overlay = _ShellOverlay.equalizer);
+    }
+  }
+
+  void _closeOverlay() {
+    if (_overlay != _ShellOverlay.none) {
+      setState(() => _overlay = _ShellOverlay.none);
     }
   }
 
@@ -472,6 +523,10 @@ class _MainShellState extends State<MainShell> {
       _openFavorites();
       return;
     }
+    if (destination == DrawerDestination.equalizer) {
+      _openEqualizer();
+      return;
+    }
     final tab = destination.tab;
     if (tab != null) {
       _selectTab(tab);
@@ -528,90 +583,99 @@ class _MainShellState extends State<MainShell> {
         final favoriteSongs = _favoritesController.favoriteSongs;
         final favoriteIds = _favoritesController.favoriteIds;
 
+        final selectedDrawer = switch (_overlay) {
+          _ShellOverlay.favorites => DrawerDestination.favorites,
+          _ShellOverlay.equalizer => DrawerDestination.equalizer,
+          _ShellOverlay.none => DrawerDestination.forTab(_tab),
+        };
+
         return PopScope(
-          canPop: !_showingFavorites && _tab == AppTab.home,
+          canPop: _overlay == _ShellOverlay.none && _tab == AppTab.home,
           onPopInvokedWithResult: (didPop, result) {
             if (didPop) return;
-            if (_showingFavorites) {
-              _closeFavorites();
+            if (_overlay != _ShellOverlay.none) {
+              _closeOverlay();
             } else {
               _selectTab(AppTab.home);
             }
           },
           child: Scaffold(
             drawer: MusicDrawer(
-              selected: _showingFavorites
-                  ? DrawerDestination.favorites
-                  : DrawerDestination.forTab(_tab),
+              selected: selectedDrawer,
               onSelected: _onDrawerSelected,
             ),
-            body: _showingFavorites
-                ? FavoritesScreen(
-                    songs: favoriteSongs,
-                    isLoading: _favoritesController.isLoading,
-                    currentSongId: activeSong?.id,
-                    isPlaying: playerState.isPlaying,
-                    onBack: _closeFavorites,
-                    onPlayAll: () => _onPlayFavorites(),
-                    onShufflePlay: () => _onPlayFavorites(shuffle: true),
-                    onSongTap: (song) => _onPlayFavorites(startSong: song),
-                    onToggleFavorite: _onToggleFavorite,
-                    onBrowseLibrary: () => _selectTab(AppTab.library),
-                    onAddToPlaylist: _onAddSongToPlaylist,
-                    onDeleteSong: _onDeleteSong,
-                  )
-                : IndexedStack(
-                    index: _tab.index,
-                    children: [
-                      HomeScreen(
-                        songs: _libraryController.songs,
-                        recentlyPlayed: _libraryController.recentlyPlayed,
-                        favorites: favoriteSongs,
-                        favoriteSongIds: favoriteIds,
-                        recentlyAdded: _libraryController.recentlyAdded,
-                        mostPlayed: _libraryController.mostPlayed,
-                        isLoading: _libraryController.isLoading,
-                        isImporting: _libraryController.isImporting,
-                        currentSongId: activeSong?.id,
-                        isPlaying: playerState.isPlaying,
-                        errorMessage: _libraryController.errorMessage,
-                        onSongTap: _onSongTap,
-                        onToggleFavorite: _onToggleFavorite,
-                        onImportMp3: _onImportMp3,
-                        onSearchTap: _onSearch,
-                        onSeeAllLibrary: () => _selectTab(AppTab.library),
-                        onOpenCollection: _onOpenCollection,
-                        onAddToPlaylist: _onAddSongToPlaylist,
-                        onDeleteSong: _onDeleteSong,
-                        onRetry: _libraryController.loadLibrary,
-                      ),
-                      LibraryScreen(
-                        songs: _libraryController.songs,
-                        favoriteSongIds: favoriteIds,
-                        isLoading: _libraryController.isLoading,
-                        isImporting: _libraryController.isImporting,
-                        currentSongId: activeSong?.id,
-                        isPlaying: playerState.isPlaying,
-                        onImportMp3: _onImportMp3,
-                        onSongTap: _onSongTap,
-                        onToggleFavorite: _onToggleFavorite,
-                        onAddToPlaylist: _onAddSongToPlaylist,
-                        onDeleteSong: _onDeleteSong,
-                      ),
-                      PlaylistsScreen(
-                        playlists: _playlistsController.filteredPlaylists,
-                        searchQuery: _playlistsController.searchQuery,
-                        isLoading: _playlistsController.isLoading,
-                        activePlaylistId: playerState.activePlaylistId,
-                        isPlaying: playerState.isPlaying,
-                        onSearchChanged: _playlistsController.setSearchQuery,
-                        onCreatePlaylist: _onCreatePlaylist,
-                        onOpenPlaylist: _openPlaylistDetail,
-                        onPlayPlaylist: _onPlayPlaylist,
-                      ),
-                      const SettingsScreen(),
-                    ],
-                  ),
+            body: switch (_overlay) {
+              _ShellOverlay.favorites => FavoritesScreen(
+                  songs: favoriteSongs,
+                  isLoading: _favoritesController.isLoading,
+                  currentSongId: activeSong?.id,
+                  isPlaying: playerState.isPlaying,
+                  onBack: _closeOverlay,
+                  onPlayAll: () => _onPlayFavorites(),
+                  onShufflePlay: () => _onPlayFavorites(shuffle: true),
+                  onSongTap: (song) => _onPlayFavorites(startSong: song),
+                  onToggleFavorite: _onToggleFavorite,
+                  onBrowseLibrary: () => _selectTab(AppTab.library),
+                  onAddToPlaylist: _onAddSongToPlaylist,
+                  onDeleteSong: _onDeleteSong,
+                ),
+              _ShellOverlay.equalizer => EqualizerScreen(
+                  controller: _equalizerController,
+                  onBack: _closeOverlay,
+                ),
+              _ShellOverlay.none => IndexedStack(
+                  index: _tab.index,
+                  children: [
+                    HomeScreen(
+                      songs: _libraryController.songs,
+                      recentlyPlayed: _libraryController.recentlyPlayed,
+                      favorites: favoriteSongs,
+                      favoriteSongIds: favoriteIds,
+                      recentlyAdded: _libraryController.recentlyAdded,
+                      mostPlayed: _libraryController.mostPlayed,
+                      isLoading: _libraryController.isLoading,
+                      isImporting: _libraryController.isImporting,
+                      currentSongId: activeSong?.id,
+                      isPlaying: playerState.isPlaying,
+                      errorMessage: _libraryController.errorMessage,
+                      onSongTap: _onSongTap,
+                      onToggleFavorite: _onToggleFavorite,
+                      onImportMp3: _onImportMp3,
+                      onSearchTap: _onSearch,
+                      onSeeAllLibrary: () => _selectTab(AppTab.library),
+                      onOpenCollection: _onOpenCollection,
+                      onAddToPlaylist: _onAddSongToPlaylist,
+                      onDeleteSong: _onDeleteSong,
+                      onRetry: _libraryController.loadLibrary,
+                    ),
+                    LibraryScreen(
+                      songs: _libraryController.songs,
+                      favoriteSongIds: favoriteIds,
+                      isLoading: _libraryController.isLoading,
+                      isImporting: _libraryController.isImporting,
+                      currentSongId: activeSong?.id,
+                      isPlaying: playerState.isPlaying,
+                      onImportMp3: _onImportMp3,
+                      onSongTap: _onSongTap,
+                      onToggleFavorite: _onToggleFavorite,
+                      onAddToPlaylist: _onAddSongToPlaylist,
+                      onDeleteSong: _onDeleteSong,
+                    ),
+                    PlaylistsScreen(
+                      playlists: _playlistsController.filteredPlaylists,
+                      searchQuery: _playlistsController.searchQuery,
+                      isLoading: _playlistsController.isLoading,
+                      activePlaylistId: playerState.activePlaylistId,
+                      isPlaying: playerState.isPlaying,
+                      onSearchChanged: _playlistsController.setSearchQuery,
+                      onCreatePlaylist: _onCreatePlaylist,
+                      onOpenPlaylist: _openPlaylistDetail,
+                      onPlayPlaylist: _onPlayPlaylist,
+                    ),
+                    const SettingsScreen(),
+                  ],
+                ),
+            },
             bottomNavigationBar: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -775,4 +839,71 @@ class _InMemoryFallbackFavoritesRepository implements FavoritesRepository {
     _orderedIds.insert(0, songId);
     return true;
   }
+}
+
+/// Lightweight in-memory fallback used only when a test injects a custom fake
+/// [LibraryRepository] without also supplying an [EqualizerRepository].
+class _InMemoryFallbackEqualizerRepository implements EqualizerRepository {
+  PersistedEqualizerSettings? _settings;
+  final List<EqualizerPreset> _presets = <EqualizerPreset>[];
+  int _seq = 0;
+
+  @override
+  Future<PersistedEqualizerSettings?> loadSettings() async => _settings;
+
+  @override
+  Future<void> saveSettings(PersistedEqualizerSettings settings) async {
+    _settings = settings;
+  }
+
+  @override
+  Future<List<EqualizerPreset>> getCustomPresets() async =>
+      List.unmodifiable(_presets);
+
+  @override
+  Future<EqualizerPreset> saveCustomPreset({
+    required String name,
+    required List<double> bandGains,
+    required double bassBoost,
+    required double trebleBoost,
+    required double preampDb,
+  }) async {
+    final created = EqualizerPreset(
+      id: 'mem_eq_${++_seq}',
+      name: name.trim(),
+      bandGains: List<double>.unmodifiable(bandGains),
+      bassBoost: bassBoost,
+      trebleBoost: trebleBoost,
+      preampDb: preampDb,
+      isBuiltIn: false,
+      createdAt: DateTime.now(),
+    );
+    _presets.insert(0, created);
+    return created;
+  }
+
+  @override
+  Future<void> deleteCustomPreset(String presetId) async {
+    _presets.removeWhere((p) => p.id == presetId);
+  }
+}
+
+class _UnsupportedFallbackEqualizerBackend implements EqualizerAudioBackend {
+  @override
+  EqualizerHardwareInfo get currentHardwareInfo =>
+      const EqualizerHardwareInfo.unsupported();
+
+  @override
+  Stream<EqualizerHardwareInfo> get hardwareInfoStream =>
+      const Stream<EqualizerHardwareInfo>.empty();
+
+  @override
+  Future<void> applyParameters({
+    required bool enabled,
+    required List<double> effectiveBandGainsDb,
+    required double preampDb,
+  }) async {}
+
+  @override
+  Future<void> dispose() async {}
 }

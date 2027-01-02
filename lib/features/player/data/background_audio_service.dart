@@ -23,12 +23,29 @@ import 'lock_screen_artwork_resolver.dart';
 /// album, live duration sync for lock-screen seekbar, local/fallback `artUri`
 /// with stale-token protection, and monochrome status/lock-screen icon).
 class SonicFlowAudioHandler extends BaseAudioHandler {
-  SonicFlowAudioHandler({AudioPlayer? audioPlayer})
-      : _player = audioPlayer ??
-            AudioPlayer(
-              handleInterruptions: false,
-              androidApplyAudioAttributes: true,
-            ) {
+  factory SonicFlowAudioHandler({AudioPlayer? audioPlayer}) {
+    final equalizer = AndroidEqualizer();
+    final loudnessEnhancer = AndroidLoudnessEnhancer();
+    final player = audioPlayer ??
+        AudioPlayer(
+          handleInterruptions: false,
+          androidApplyAudioAttributes: true,
+          audioPipeline: AudioPipeline(
+            androidAudioEffects: [equalizer, loudnessEnhancer],
+          ),
+        );
+    return SonicFlowAudioHandler._internal(
+      player,
+      androidEqualizer: equalizer,
+      androidLoudnessEnhancer: loudnessEnhancer,
+    );
+  }
+
+  SonicFlowAudioHandler._internal(
+    this._player, {
+    required this.androidEqualizer,
+    required this.androidLoudnessEnhancer,
+  }) {
     _playbackEventSub = _player.playbackEventStream.listen(_broadcastState);
     _playingSub = _player.playingStream.listen((_) {
       _broadcastState(_player.playbackEvent);
@@ -39,6 +56,23 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
   static const double _duckVolume = 0.3;
 
   final AudioPlayer _player;
+
+  /// Native Android equalizer effect attached to the single [AudioPlayer] pipeline.
+  final AndroidEqualizer androidEqualizer;
+
+  /// Native Android loudness enhancer attached to the single [AudioPlayer] pipeline.
+  final AndroidLoudnessEnhancer androidLoudnessEnhancer;
+
+  double _baseVolume = 1.0;
+  bool _isDucked = false;
+
+  /// Sets the base playback volume (used for negative preamp attenuation on
+  /// fallback devices where `LoudnessEnhancer` only accepts >= 0 dB) while
+  /// preserving audio-focus ducking cleanly.
+  Future<void> setBaseVolume(double volume) async {
+    _baseVolume = volume.clamp(0.05, 1.0);
+    await _player.setVolume(_isDucked ? _baseVolume * _duckVolume : _baseVolume);
+  }
   final StreamController<void> _skipNextController =
       StreamController<void>.broadcast();
   final StreamController<void> _skipPreviousController =
@@ -237,7 +271,8 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
   Future<void> play() async {
     await BackgroundAudioService.ensureNotificationPermission();
     _resumeAfterInterruption = false;
-    await _player.setVolume(1.0);
+    _isDucked = false;
+    await _player.setVolume(_baseVolume);
     final session = _audioSession;
     if (session != null) {
       final granted = await session.setActive(true);
@@ -312,7 +347,8 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
     if (event.begin) {
       switch (event.type) {
         case AudioInterruptionType.duck:
-          unawaited(_player.setVolume(_duckVolume));
+          _isDucked = true;
+          unawaited(_player.setVolume(_baseVolume * _duckVolume));
         case AudioInterruptionType.pause:
           _resumeAfterInterruption = _player.playing;
           if (_player.playing) {
@@ -329,7 +365,8 @@ class SonicFlowAudioHandler extends BaseAudioHandler {
 
     switch (event.type) {
       case AudioInterruptionType.duck:
-        unawaited(_player.setVolume(1.0));
+        _isDucked = false;
+        unawaited(_player.setVolume(_baseVolume));
       case AudioInterruptionType.pause:
         if (_resumeAfterInterruption) {
           _resumeAfterInterruption = false;
